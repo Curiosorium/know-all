@@ -23,6 +23,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     var request: URLSessionDataTask?
     var revision = 0
     let examples = [
+        "四周要留出血，可能得改完才能送印。", "已经排好了，等印厂打样。",
         "目前token不太够用了，可能要等gpt今天的额度重置之后再继续完成工作栈的搭建",
         "这个接口要带token", "这版先别出高保真，明天走查完再收口",
         "本季毛利率下降了", "我推今天出新周边了"
@@ -117,7 +118,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         source.scrollToBeginningOfDocument(nil)
         let first = source.string.prefix { !"。！？\n".contains($0) }.lowercased()
         let hints = [["token","gpt","接口","算法","cppn","函数"], ["毛利","融资","营收","估值"],
-                     ["走查","高保真","排版","原型"], ["我推","周边","同人","番剧"]]
+                     ["走查","高保真","排版","原型","送印","印厂","打样"], ["我推","周边","同人","番剧"]]
         let guess = hints.firstIndex { words in words.contains { first.contains($0) } }
         domain.selectItem(at: guess ?? min(3, max(0, defaults.integer(forKey: "domain"))))
         reset()

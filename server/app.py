@@ -30,6 +30,16 @@ async def local_only(request: Request, call_next):
 
 
 samples = [
+    ("四周要留出血，可能得改完才能送印", "出血",
+     "在裁切线外多留一圈画面，避免裁偏后露出白边。",
+     "把画面延伸到成品裁切线外，给裁切误差留余量。",
+     "画面四边要多留一点，可能得改好后才能交给印厂印刷。",
+     "四边要补足裁切余量，可能得修改后才能送印。"),
+    ("已经排好了，等印厂打样", "打样",
+     "正式印刷前，先印一份样张看看效果。",
+     "批量印刷前先出样，核对颜色和版面。",
+     "版面已经排好了，正在等印厂先印一份看看效果。",
+     "排版已完成，正在等印厂出样。"),
     ("目前token不太够用了，可能要等gpt今天的额度重置之后再继续完成工作栈的搭建",
      "token", "这里大概指今天还能使用多少 AI 服务。", "这里可能泛指 GPT 的剩余用量，具体限制类型不明。",
      "我今天的 AI 额度快用完了，可能得等额度恢复后才能继续搭工作框架。",
@@ -51,6 +61,9 @@ def demo(query):
             continue
         if query.task == "sentence":
             return Answer(text=plain if query.level == "零背景" else short, needs_context=False)
+        if term == "出血" and query.focus == "送印":
+            return Answer(text="把改好的文件交给印厂印刷。" if query.level == "零背景"
+                          else "将印刷文件提交印厂生产。", needs_context=False)
         if query.focus.lower() == term.lower():
             return Answer(text=basic if query.level == "零背景" else advanced, needs_context=False)
     return Answer(text="离线样例未覆盖这个选区，请选择菜单栏示例或启用云端。", needs_context=True)
