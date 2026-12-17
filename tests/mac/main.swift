@@ -54,4 +54,11 @@ precondition(Field.guess("你好") == .auto)
 precondition(Field.decode("设计|红蓝|对比", fallback: .auto).1 == "红蓝|对比")
 precondition(Field.decode("商科|收入", fallback: .design).0 == .business)
 precondition(Field.decode("无标签", fallback: .anime).1 == "无标签")
+precondition(Field.auto.resolving(previous: nil) == .auto)
+for current in Field.allCases {
+    precondition(Field.auto.resolving(previous: current) == current)
+    for next in Field.allCases where next != .auto {
+        precondition(next.resolving(previous: current) == next)
+    }
+}
 print("Mac client checks passed")

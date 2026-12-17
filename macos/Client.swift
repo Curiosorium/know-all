@@ -39,6 +39,10 @@ enum Field: String, CaseIterable {
 }
 
 extension Field {
+    func resolving(previous: Field?) -> Field {
+        self == .auto ? (previous ?? .auto) : self
+    }
+
     static func guess(_ text: String) -> Field {
         let groups: [(Field,[String])] = [
             (.science,["微分","矩阵","概率","拓扑","指数分布","积分","函数","向量","方程","极限","熵","导数","梯度","马尔可夫","量子"]),
