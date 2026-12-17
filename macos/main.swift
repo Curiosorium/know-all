@@ -587,7 +587,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let index = Field.allCases.firstIndex(of: theme) else { return }
         selector.selectItem(at: index)
         selector.synchronizeTitleAndSelectedItem()
-        selector.toolTip = field == .auto ? "自动识别" : "手动指定"
+        selector.title = theme.rawValue + (field == .auto ? " · 自动" : " · 手动")
+        selector.toolTip = field == .auto ? "当前领域由选区和上下文自动识别；点此可手动指定" : "当前为手动领域；选择“自动”可恢复自动识别"
     }
 
     private func styleChoices() -> NSColor {
