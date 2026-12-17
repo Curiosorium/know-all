@@ -79,4 +79,13 @@ let fixture = #"{"status":"completed","output":[{"type":"web_search_call","statu
 precondition(WebAnswer.parse(Data(fixture.utf8))?.links.count == 1)
 precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"https:", with:"file:").utf8)) == nil)
 precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"web_search_call", with:"unknown").utf8)) == nil)
+let originalMessage = "我最近读了一篇关于人类认知神经的数学建模的论文"
+precondition(PlainSpeech.needsRetry(originalMessage, "我读了一篇关于人脑运作的数学模型的论文。", .sentence, .beginner))
+precondition(PlainSpeech.needsRetry(originalMessage, "你读到的方法可以用来研究人机协作。", .sentence, .beginner))
+precondition(!PlainSpeech.needsRetry(originalMessage, "我最近读了一篇文章，讲的是怎么用数字和算式研究人是怎么想事情的。", .sentence, .beginner))
+precondition(PlainSpeech.clean("我看了文章。[武汉大学](https://example.org/paper)") == "我看了文章。")
+precondition(PlainSpeech.clean("我看了文章。 https://example.org/paper") == "我看了文章。")
+precondition(!PlainSpeech.personChanged("你觉得呢？", "你怎么看？", .sentence))
+precondition(PlainSpeech.personChanged("我们决定了", "我决定了", .sentence))
+precondition((webBody["instructions"] as? String)?.contains(PlainSpeech.policy) == true)
 print("Mac client checks passed")

@@ -124,6 +124,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
     private let levelTrack = NSView(frame: NSMakeRect(111, 8, 152, 28))
+    private let sources = NSButton()
+    private var sourceURLs = [URL]()
     private let web = NSButton()
     private let selector = NSPopUpButton(frame: NSMakeRect(9, 109, 158, 32), pullsDown: false)
     private var detected: Field = .auto
@@ -249,6 +251,12 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         web.target = self
         web.action = #selector(lookupWeb)
         card.addSubview(web)
+        sources.title = "来源 ▾"
+        sources.isBordered = false
+        sources.font = .systemFont(ofSize: 12)
+        sources.target = self
+        sources.action = #selector(showSources)
+        card.addSubview(sources)
         let rows: [[String]] = [[], ["词义","整句"], Background.allCases.map { $0.rawValue }]
         for (row, labels) in rows.enumerated() {
             for (index, label) in labels.enumerated() {
@@ -310,6 +318,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         preview.string = ""
         spinner.stopAnimation(nil)
         quick.orderOut(nil)
+        sourceURLs = []
         context = ""
         watcher?.invalidate()
         watcher = nil
@@ -338,6 +347,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let dx = w-294, dy = h-144
         selector.frame.origin.y = h-35
         close.frame.origin = NSPoint(x:w-38, y:h-35)
+        sources.frame = NSMakeRect(w-190,h-34,62,30)
         web.frame.origin = NSPoint(x:w-125, y:h-34)
         levelTrack.frame.origin.x = 111+dx
         for b in choices where b.tag >= 20 {
@@ -368,11 +378,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let font = NSFont.systemFont(ofSize: body.count > 32 ? 15 : 16, weight: .medium)
         preview.textStorage?.setAttributedString(NSAttributedString(string: body, attributes: [
             .font: font, .foregroundColor: ink, .paragraphStyle: paragraph]))
-        for (idx, url) in links.enumerated() {
-            let label = " [" + String(idx+1) + " " + (url.host ?? "来源") + "]"
-            preview.textStorage?.append(NSAttributedString(string: label, attributes: [
-                .link: url, .font: NSFont.systemFont(ofSize: 12), .underlineStyle: NSUnderlineStyle.single.rawValue]))
-        }
+        sourceURLs = links
+        sources.isHidden = links.isEmpty
+        selector.frame.size.width = links.isEmpty ? 158 : 94
         translate.title = button
         translate.isHidden = button.isEmpty
 
@@ -622,6 +630,20 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return palette[3]
     }
 
+    @objc private func showSources() {
+        let menu = NSMenu()
+        for (i, url) in sourceURLs.enumerated() {
+            let item = menu.addItem(withTitle: "\(i+1). " + (url.host ?? "网页"), action: #selector(openSource(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+        }
+        menu.popUp(positioning: nil, at: .zero, in: sources)
+    }
+
+    @objc private func openSource(_ item: NSMenuItem) {
+        if let url = item.representedObject as? URL { NSWorkspace.shared.open(url) }
+    }
+
     @objc private func lookupWeb() {
         guard matchesChat(), let api = provider, !pending.isEmpty,
               let request = try? api.webRequest(pending, field: theme, level: level, mode: mode) else { return }
@@ -636,7 +658,12 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.task = nil
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if error == nil, (200..<300).contains(code), let bytes = data, let answer = WebAnswer.parse(bytes) {
-                    self.pop("", answer.text, links: answer.links)
+                    let clean = PlainSpeech.clean(answer.text)
+                    if PlainSpeech.needsRetry(self.pending, clean, self.mode, self.level) {
+                        self.rewrite(clean.isEmpty ? "缺少正文" : clean, links: answer.links)
+                    } else {
+                        self.pop("", clean, links: answer.links)
+                    }
                     return
                 }
                 let reason: String
@@ -652,12 +679,14 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         task?.resume()
     }
 
-    @objc private func sendQuick() {
+    @objc private func sendQuick() { rewrite("", links: []) }
+
+    private func rewrite(_ correction: String, links: [URL]) {
         guard matchesChat(), let api = provider, !pending.isEmpty else { return }
         generation += 1
         task?.cancel()
         let id = generation
-        guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field, level: level, context: context) else {
+        guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field, level: level, context: context, correction: correction) else {
             pop("请求失败", "未读到有效文字，请重新选句。"); return
         }
         pop("", "")
@@ -669,12 +698,23 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let raw = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
                 let parsed = self.field == .auto ? Field.decode(raw, fallback: self.detected) : (self.field, raw)
                 if self.field == .auto && (200..<300).contains(status) { self.detected = parsed.0 }
-                let message = parsed.1
+                let ok = error == nil && (200..<300).contains(status)
+                let message = ok ? PlainSpeech.clean(parsed.1) : raw
+                if ok && PlainSpeech.needsRetry(self.pending, message, self.mode, self.level) {
+                    if correction.isEmpty {
+                        self.rewrite(message.isEmpty ? "缺少正文" : message, links: links)
+                        return
+                    }
+                    if PlainSpeech.personChanged(self.pending, message, self.mode) {
+                        self.pop("", "没能保留原句的人称。", button: "重试")
+                        return
+                    }
+                }
                 if message.isEmpty || Provider.asksForSource(message) && message != self.pending {
                     self.plainRetry = true
                     self.pop("", "未取得有效结果。", button: "重试")
                 } else {
-                    self.pop("", message, button: (200..<300).contains(status) && error == nil ? "" : "重试")
+                    self.pop("", message, button: ok ? "" : "重试", links: ok ? links : [])
                 }
 
                 self.preview.scrollToBeginningOfDocument(nil)
