@@ -57,6 +57,7 @@ final class Note: NSObject, NSApplicationDelegate {
     private var generation = 0
     private var task: URLSessionDataTask?
     private var pending = ""
+    private var plainRetry = false
     private var anchor = NSPoint.zero
     private var chatPID: pid_t = 0
     private var windowNumber: CGWindowID = 0
@@ -213,7 +214,7 @@ final class Note: NSObject, NSApplicationDelegate {
            let element = focused, CFGetTypeID(element) == AXUIElementGetTypeID(),
            AXUIElementCopyAttributeValue(element as! AXUIElement, kAXSelectedTextAttribute as CFString,
                                          &value) == .success,
-           let text = value as? String, !text.isEmpty {
+           let raw = value as? String, let text = Provider.readable(raw) {
             locate(element as! AXUIElement)
             accept(text, verified: true)
         } else {
@@ -246,7 +247,7 @@ final class Note: NSObject, NSApplicationDelegate {
     private func readNewCopy(_ id: Int, before: Int, attempts: Int) {
         guard generation == id, inChat else { return }
         let board = NSPasteboard.general
-        if board.changeCount != before, let text = board.string(forType: .string), !text.isEmpty {
+        if board.changeCount != before, let raw = board.string(forType: .string), let text = Provider.readable(raw) {
             accept(text, verified: false)
         } else if attempts > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -259,6 +260,7 @@ final class Note: NSObject, NSApplicationDelegate {
 
     private func accept(_ text: String, verified: Bool) {
         guard matchesChat() else { return }
+        plainRetry = false
         pending = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pending.isEmpty, pending.unicodeScalars.count <= 4000 else {
             pending = ""
@@ -277,16 +279,21 @@ final class Note: NSObject, NSApplicationDelegate {
         guard matchesChat(), let api = provider, !pending.isEmpty else { return }
         generation += 1
         let id = generation
-        let fields = ["context":pending, "focus":pending, "task":"sentence",
-                      "domain":"根据原句自动识别", "level":"零背景"]
-        guard let call = try? api.request(fields) else { pop("请求失败", "请重新选句。"); return }
-        pop("中译中", "正在改写选中的原句…")
+        guard let call = try? api.request(pending, plain: plainRetry) else {
+            pop("请求失败", "未读到有效文字，请重新选句。"); return
+        }
+        pop("中译中", "正在改写…\n\n原句  " + pending)
         task = session.dataTask(with: call) { bytes, response, error in
             DispatchQueue.main.async {
                 guard id == self.generation, self.inChat else { return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let message = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
-                self.pop("中译中", message, button: "重新翻译")
+                if Provider.asksForSource(message) && message != self.pending {
+                    self.plainRetry = true
+                    self.pop("未收到译文", "服务要求补充原句。请核对下方文字。若正确，可点兼容重试；若不对，请回微信重新选句。\n\n原句  " + self.pending, button: "兼容重试")
+                } else {
+                    self.pop("中译中", message + "\n\n原句  " + self.pending, button: "重新翻译")
+                }
             }
         }
         task?.resume()
