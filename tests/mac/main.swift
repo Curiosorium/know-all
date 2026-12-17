@@ -42,7 +42,7 @@ for field in Field.allCases {
             let messages = body["messages"] as! [[String:String]]
             let prompt = messages[0]["content"]!
             precondition(prompt.contains(field.guide) && prompt.contains(level.guide))
-            precondition(prompt.contains(mode == .term ? "24字" : "45字"))
+            precondition(prompt.contains(mode == .term ? "16字" : "28字"))
         }
     }
 }
@@ -54,23 +54,14 @@ precondition(Field.guess("你好") == .auto)
 precondition(Field.decode("设计|红蓝|对比", fallback: .auto).1 == "红蓝|对比")
 precondition(Field.decode("商科|收入", fallback: .design).0 == .business)
 precondition(Field.decode("无标签", fallback: .anime).1 == "无标签")
-precondition(Field.auto.resolving(previous: nil) == .auto)
-for current in Field.allCases {
-    precondition(Field.auto.resolving(previous: current) == current)
-    for next in Field.allCases where next != .auto {
-        precondition(next.resolving(previous: current) == next)
-    }
-}
-var gate = ScrollGate()
-let stale = gate.ticket(1)!
-for i in 0..<100 {
-    let now = 2 + Double(i) * 0.1
-    gate.record(now)
-    precondition(gate.ticket(now + 0.24) == nil)
-}
-precondition(gate.revision != stale)
-precondition(gate.ticket(12.2) == 100)
-gate.record(12.21)
-precondition(gate.ticket(12.22) == nil)
-precondition(gate.ticket(12.51) == 101)
+let context = Provider.surrounding("出血", in: "印刷前留出血三毫米")
+precondition(context == "印刷前留【选区】三毫米")
+precondition(Provider.surrounding("出血", in: "不相关") == "")
+precondition(Provider.surrounding("甲", in: "甲", previous: String(repeating:"前", count: 90), next: String(repeating:"后", count: 90)).count == 164)
+let contextual = try api.request("出血", mode: .term, context: context)
+let payload = try JSONSerialization.jsonObject(with: contextual.httpBody!) as! [String:Any]
+let msgs = payload["messages"] as! [[String:String]]
+precondition(msgs.last!["content"]!.contains(context))
+precondition(msgs.last!["content"]!.hasSuffix("出血"))
+precondition(TranslationMode.infer("你先把字距拉开") == .sentence)
 print("Mac client checks passed")
