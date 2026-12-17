@@ -378,9 +378,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard textView === preview, let original = reading, matchesChat() else { return true }
-        if link as? String == "parameter" {
+        if charIndex >= 0, charIndex < original.length, let token = original.attribute(.link, at: charIndex, effectiveRange: nil) as? String, token.hasPrefix("term:"), let entry = CommunityTerms.index[String(token.dropFirst(5))] {
             readingOrigin = scroll.contentView.bounds.origin
-            let detail = NSMutableAttributedString(string: "返回译文\n" + PlainSpeech.parameterMeaning,
+            let detail = NSMutableAttributedString(string: "返回译文\n" + entry.meaning,
                 attributes: original.attributes(at: charIndex, effectiveRange: nil))
             let all = NSRange(location: 0, length: detail.length)
             detail.removeAttribute(.link, range: all)
@@ -398,7 +398,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = []) {
-        web.isEnabled = true
+        web.isEnabled = provider != nil
         let loading = body.isEmpty && !controlsHidden
         scroll.isHidden = loading
         let ink = styleChoices()
@@ -411,9 +411,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         reading = nil
         preview.linkTextAttributes = [.foregroundColor: ink, .underlineStyle: NSUnderlineStyle.single.rawValue,
                                       .cursor: NSCursor.pointingHand]
-        if mode == .sentence && button.isEmpty && !controlsHidden {
-            for range in PlainSpeech.parameterRanges(body) {
-                display.addAttribute(.link, value: "parameter", range: range)
+        if mode == .sentence && button.isEmpty && !controlsHidden && provider != nil {
+            for (range, entry) in CommunityTerms.matches(body, field: field, context: pending + " " + context) {
+                guard let name = entry.names.first else { continue }
+                display.addAttribute(.link, value: "term:" + CommunityTerms.key(name), range: range)
                 reading = display
             }
         }
@@ -465,10 +466,6 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         watcher = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             if !self.matchesChat() { self.dismissQuick() }
-        }
-        guard provider != nil else {
-            pop("尚未连接 API", "请从菜单栏 KNOW-ALL → API 设置填写地址和 Key，点「启用 API」。")
-            return
         }
         guard AXIsProcessTrusted() else {
             pop("需要辅助功能权限", "请在系统设置 → 隐私与安全性 → 辅助功能中允许启动程序的终端或 KNOW-ALL。")
@@ -583,7 +580,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         }
         detected = Field.guess(pending)
         if detected == .auto { detected = Field.guess(context) }
-        mode = TranslationMode.infer(pending)
+        mode = CommunityTerms.exact(pending, field: field, context: context) == nil ? TranslationMode.infer(pending) : .term
         sendQuick()
     }
 
@@ -729,12 +726,16 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     @objc private func sendQuick() {
-        if let definition = CommunityTerms.lookup(pending, field: field, mode: mode) {
+        if mode == .term, let entry = CommunityTerms.exact(pending, field: field, context: context) {
             generation += 1
             task?.cancel()
             task = nil
-            detected = .anime
-            pop("", definition)
+            detected = entry.domain
+            pop("", entry.meaning)
+            return
+        }
+        guard provider != nil else {
+            pop("", "本地词库没有匹配结果。可切换领域，或从菜单栏设置 API。")
             return
         }
         rewrite("", links: [])
