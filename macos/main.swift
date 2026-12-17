@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import ScreenCaptureKit
 import ApplicationServices
 
 final class Note: NSObject, NSApplicationDelegate {
@@ -55,7 +56,11 @@ final class Note: NSObject, NSApplicationDelegate {
     private let card = NSView(frame: NSMakeRect(0, 0, 360, 188))
     private let wordTrack = NSView(frame: NSMakeRect(12, 11, 121, 30))
     private let levelTrack = NSView(frame: NSMakeRect(144, 11, 204, 30))
-    private let accent = NSView(frame: NSMakeRect(18, 142, 45, 3))
+    private let selector = NSPopUpButton(frame: NSMakeRect(13, 146, 88, 33), pullsDown: false)
+    private var detected: Field = .auto
+    private var theme: Field { field == .auto ? detected : field }
+    private let tint = ChatTint()
+    private var tintEnabled = CGPreflightScreenCaptureAccess()
     private let spinner = NSProgressIndicator(frame: NSMakeRect(171, 85, 18, 18))
     private let close = NSButton()
     private let preview = NSTextView()
@@ -128,9 +133,9 @@ final class Note: NSObject, NSApplicationDelegate {
         card.layer?.cornerRadius = 17
         card.layer?.borderWidth = 1
         card.layer?.masksToBounds = true
-        for track in [wordTrack, levelTrack, accent] {
+        for track in [wordTrack, levelTrack] {
             track.wantsLayer = true
-            track.layer?.cornerRadius = track === accent ? 1.5 : 9
+            track.layer?.cornerRadius = 9
             card.addSubview(track)
         }
         spinner.style = .spinning
@@ -155,7 +160,15 @@ final class Note: NSObject, NSApplicationDelegate {
         scroll.autohidesScrollers = true
         scroll.documentView = preview
         quick.contentView?.addSubview(scroll)
-        let rows = [Field.allCases.map { $0.rawValue }, ["词义","整句"], Background.allCases.map { $0.rawValue }]
+        selector.addItems(withTitles: Field.allCases.map { $0.rawValue + "  ▾" })
+        selector.isBordered = false
+        (selector.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        selector.font = .systemFont(ofSize: 14, weight: .semibold)
+        selector.target = self
+        selector.action = #selector(selectField(_:))
+        selector.setAccessibilityLabel("领域")
+        card.addSubview(selector)
+        let rows: [[String]] = [[], ["词义","整句"], Background.allCases.map { $0.rawValue }]
         for (row, labels) in rows.enumerated() {
             for (index, label) in labels.enumerated() {
                 let b = NSButton(title: label, target: self, action: #selector(choose(_:)))
@@ -205,6 +218,7 @@ final class Note: NSObject, NSApplicationDelegate {
         chatPID = 0
         preview.string = ""
         spinner.stopAnimation(nil)
+        tint.stop()
         quick.orderOut(nil)
     }
 
@@ -242,6 +256,9 @@ final class Note: NSObject, NSApplicationDelegate {
         let y = below >= area.minY ? below : selectionTop + 10
         quick.setFrameOrigin(NSPoint(x: max(area.minX, min(anchor.x, area.maxX - size.width)),
                                      y: max(area.minY, min(y, area.maxY - size.height))))
+        if tintEnabled && !pending.isEmpty {
+            tint.show(window: windowNumber, frame: chatBounds, field: theme)
+        }
         quick.orderFrontRegardless()
     }
 
@@ -336,18 +353,30 @@ final class Note: NSObject, NSApplicationDelegate {
             pop("请重新选句", "选区为空或超出 4000 字。")
             return
         }
+        detected = Field.guess(pending)
         mode = TranslationMode.infer(pending)
         sendQuick()
+    }
+
+    @objc private func selectField(_ sender: NSPopUpButton) {
+        guard Field.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+        let next = Field.allCases[sender.indexOfSelectedItem]
+        guard field != next else { return }
+        field = next
+        refreshChoice()
     }
 
     @objc private func choose(_ button: NSButton) {
         if activeTags.contains(button.tag) { return }
         let n = button.tag % 10
         switch button.tag / 10 {
-        case 0: field = Field.allCases[n]
         case 1: mode = n == 0 ? .term : .sentence
         default: level = Background.allCases[n]
         }
+        refreshChoice()
+    }
+
+    private func refreshChoice() {
         plainRetry = false
         generation += 1
         let ticket = generation
@@ -366,7 +395,7 @@ final class Note: NSObject, NSApplicationDelegate {
 
     private func styleChoices() -> NSColor {
         let colors: [Int]
-        switch field {
+        switch theme {
         case .auto: colors = [0xF4F4FA,0xDEDDF7,0x5942C8,0x222037]
         case .science: colors = [0xE7F4FF,0x98D6FF,0x184FBF,0x102B51]
         case .business: colors = [0xFFF3DA,0xFFC614,0xC53C17,0x401E19]
@@ -377,16 +406,15 @@ final class Note: NSObject, NSApplicationDelegate {
             NSColor(calibratedRed: CGFloat(v >> 16)/255, green: CGFloat((v >> 8) & 255)/255,
                     blue: CGFloat(v & 255)/255, alpha: 1)
         }
-        quick.appearance = NSAppearance(named: field == .anime ? .darkAqua : .aqua)
+        quick.appearance = NSAppearance(named: theme == .anime ? .darkAqua : .aqua)
         card.layer?.backgroundColor = palette[0].cgColor
         card.layer?.borderColor = palette[2].withAlphaComponent(0.36).cgColor
         for track in [wordTrack, levelTrack] {
             track.isHidden = pending.isEmpty
             track.layer?.backgroundColor = palette[3].withAlphaComponent(0.07).cgColor
         }
-        accent.isHidden = pending.isEmpty
-        accent.frame.origin.x = CGFloat(18 + 60 * activeTags[0])
-        accent.layer?.backgroundColor = palette[2].cgColor
+        selector.isHidden = pending.isEmpty
+        selector.toolTip = field == .auto ? theme.rawValue : nil
         preview.textColor = palette[3]
         preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
         for b in choices {
@@ -416,8 +444,11 @@ final class Note: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard id == self.generation, self.inChat else { return }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let message = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
-                if Provider.asksForSource(message) && message != self.pending {
+                let raw = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
+                let parsed = Field.decode(raw, fallback: self.detected)
+                if self.field == .auto && (200..<300).contains(status) { self.detected = parsed.0 }
+                let message = parsed.1
+                if message.isEmpty || Provider.asksForSource(message) && message != self.pending {
                     self.plainRetry = true
                     self.pop("", "未取得有效结果。", button: "重试")
                 } else {
@@ -429,12 +460,20 @@ final class Note: NSObject, NSApplicationDelegate {
         }
         task?.resume()
     }
+    @objc private func allowTint(_ sender: NSMenuItem) {
+        tintEnabled = !tintEnabled && (CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess())
+        sender.state = tintEnabled ? .on : .off
+        if !tintEnabled { tint.stop() }
+    }
     var handler: EventHandlerRef?
     func applicationDidFinishLaunching(_ notification: Notification) {
         prepareQuick()
         item.button?.title = "know-all"
         let menu = NSMenu()
         menu.addItem(withTitle: "API 设置…", action: #selector(settings), keyEquivalent: ",").target = self
+        let option = menu.addItem(withTitle: "微信窗口配色", action: #selector(allowTint(_:)), keyEquivalent: "")
+        option.target = self
+        option.state = tintEnabled ? .on : .off
         menu.addItem(withTitle: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -471,3 +510,136 @@ app.setActivationPolicy(.accessory)
 let note = Note()
 app.delegate = note
 app.run()
+
+// Only the selected WeChat window is sampled. The overlay contains tint pixels, never a copy of the conversation.
+final class ChatTint {
+    private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let view = NSImageView()
+    private var epoch = 0
+    private var current: Field?
+    private var cancelWorker: (() -> Void)?
+
+    init() {
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.contentView = view
+        view.imageScaling = .scaleAxesIndependently
+    }
+
+    func stop() {
+        epoch += 1
+        cancelWorker?()
+        cancelWorker = nil
+        current = nil
+        panel.orderOut(nil)
+        view.image = nil
+    }
+
+    func show(window: CGWindowID, frame: CGRect, field: Field) {
+        guard current != field else { return }
+        stop()
+        guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() else { return }
+        current = field
+        let id = epoch
+        panel.setFrame(frame, display: false)
+        panel.orderFrontRegardless()
+        let worker = Task { @MainActor [weak self] in
+            do {
+                let list = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                guard let target = list.windows.first(where: { $0.windowID == window }),
+                      self?.epoch == id else { return }
+                let filter = SCContentFilter(desktopIndependentWindow: target)
+                let config = SCStreamConfiguration()
+                config.width = Int(frame.width)
+                config.height = Int(frame.height)
+                config.showsCursor = false
+                config.ignoreShadowsSingleWindow = true
+                while !Task.isCancelled && self?.epoch == id {
+                    let shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    guard self?.epoch == id else { return }
+                    let mask = await Task.detached(priority: .userInitiated) {
+                        ChatTint.makeMask(shot, field)
+                    }.value
+                    guard self?.epoch == id, let image = mask else { return }
+                    self?.view.image = NSImage(cgImage: image, size: frame.size)
+                    try await Task.sleep(nanoseconds: 125_000_000)
+                }
+            } catch {
+                if self?.epoch == id { self?.stop() }
+            }
+        }
+        cancelWorker = { worker.cancel() }
+    }
+
+ 
+    static func makeMask(_ image: CGImage, _ field: Field) -> CGImage? {
+        let w = image.width, h = image.height
+        guard w >= 300, h >= 200, let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                  bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let buffer = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let p = buffer.assumingMemoryBound(to: UInt8.self)
+        var bins = [Int](repeating: 0, count: 256)
+        for y in stride(from: 45, to: h-30, by: 4) {
+            for x in stride(from: w/2, to: w-12, by: 4) {
+                let i = (y*w+x)*4
+                let v = Int(p[i])
+                if abs(v-Int(p[i+1])) < 5 && abs(v-Int(p[i+2])) < 5 { bins[v] += 1 }
+            }
+        }
+        guard let base = bins.indices.max(by: { bins[$0] < bins[$1] }), bins[base] > w*h/500 else { return nil }
+        let dark = base < 128
+        // Detect the conversation divider from continuous columns of the dominant surface.
+        var left = 0
+        var gap = 0
+        for x in stride(from: w/2, through: 0, by: -1) {
+            var hits = 0
+            for y in stride(from: 50, to: h-30, by: 5) {
+                let i = (y*w+x)*4
+                if abs(Int(p[i])-base) <= 2 && abs(Int(p[i+1])-base) <= 3 { hits += 1 }
+            }
+            gap = hits < (h-80)/35 ? gap+1 : 0
+            if gap >= 9 { left = x+9; break }
+        }
+        let colors: [Int]
+        switch field {
+        case .science: colors = [0x62BCFF,0x28AEEF,0x367CFF]
+        case .business: colors = [0xFFCC56,0xFFAC22,0xFF7733]
+        case .design: colors = [0x92EB97,0xB9E947,0x23D5AD]
+        case .anime: colors = [0x7043DF,0xFF5095,0x24D9FA]
+        case .auto: colors = [0xB4ACFF,0xAA9BFF,0x62BCFF]
+        }
+        let pixels: [UInt32] = colors.enumerated().map { index, rgb in
+            let a = index == 0 ? (dark ? 42 : 51) : (index == 1 ? (dark ? 68 : 108) : 165)
+            let r = (rgb >> 16) * a / 255
+            let g = ((rgb >> 8) & 255) * a / 255
+            let b = (rgb & 255) * a / 255
+            return UInt32(r | (g << 8) | (b << 16) | (a << 24)).littleEndian
+        }
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y*w+x)*4
+                let r = Int(p[i]), g = Int(p[i+1]), b = Int(p[i+2])
+                var fill: UInt32 = 0
+                if x >= left && p[i+3] > 245 {
+                    if g > 105 && g-r > 34 && g-b > 30 && x > left+(w-left)/5 {
+                        fill = pixels[2]
+                    } else if max(r,g,b)-min(r,g,b) <= 8 {
+                        if abs(r-base) <= 3 { fill = pixels[0] }
+                        else if (dark && r > base+3 && r < 100) || (!dark && r > base+3 && r >= 248) {
+                            fill = pixels[1]
+                        }
+                    }
+                }
+                buffer.storeBytes(of: fill, toByteOffset: i, as: UInt32.self)
+            }
+        }
+        return context.makeImage()
+    }
+}

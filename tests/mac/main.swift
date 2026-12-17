@@ -46,4 +46,12 @@ for field in Field.allCases {
         }
     }
 }
+precondition(Field.guess("陷印") == .design)
+precondition(Field.guess("积分") == .science)
+precondition(Field.guess("净现值") == .business)
+precondition(Field.guess("吃谷") == .anime)
+precondition(Field.guess("你好") == .auto)
+precondition(Field.decode("设计|红蓝|对比", fallback: .auto).1 == "红蓝|对比")
+precondition(Field.decode("商科|收入", fallback: .design).0 == .business)
+precondition(Field.decode("无标签", fallback: .anime).1 == "无标签")
 print("Mac client checks passed")
