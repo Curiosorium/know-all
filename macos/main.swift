@@ -705,6 +705,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         self.rewrite(message.isEmpty ? "缺少正文" : message, links: links)
                         return
                     }
+                    if PlainSpeech.lostPaper(self.pending, message) {
+                        self.pop("", "没能准确保留论文类型。", button: "重试")
+                        return
+                    }
                     if PlainSpeech.personChanged(self.pending, message, self.mode) {
                         self.pop("", "没能保留原句的人称。", button: "重试")
                         return

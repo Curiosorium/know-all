@@ -42,7 +42,7 @@ for field in Field.allCases {
             let messages = body["messages"] as! [[String:String]]
             let prompt = messages[0]["content"]!
             precondition(prompt.contains(field.guide) && prompt.contains(level.guide))
-            precondition(prompt.contains(mode == .term ? "16字" : "28字"))
+            precondition(prompt.contains(mode == .term ? "词义模式" : "整句模式"))
         }
     }
 }
@@ -82,10 +82,22 @@ precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"web_search_ca
 let originalMessage = "我最近读了一篇关于人类认知神经的数学建模的论文"
 precondition(PlainSpeech.needsRetry(originalMessage, "我读了一篇关于人脑运作的数学模型的论文。", .sentence, .beginner))
 precondition(PlainSpeech.needsRetry(originalMessage, "你读到的方法可以用来研究人机协作。", .sentence, .beginner))
-precondition(!PlainSpeech.needsRetry(originalMessage, "我最近读了一篇文章，讲的是怎么用数字和算式研究人是怎么想事情的。", .sentence, .beginner))
+precondition(!PlainSpeech.needsRetry(originalMessage, "我最近读了一篇论文，讲的是怎么用数字和算式研究人是怎么想事情的。", .sentence, .beginner))
 precondition(PlainSpeech.clean("我看了文章。[武汉大学](https://example.org/paper)") == "我看了文章。")
 precondition(PlainSpeech.clean("我看了文章。 https://example.org/paper") == "我看了文章。")
 precondition(!PlainSpeech.personChanged("你觉得呢？", "你怎么看？", .sentence))
 precondition(PlainSpeech.personChanged("我们决定了", "我决定了", .sentence))
 precondition((webBody["instructions"] as? String)?.contains(PlainSpeech.policy) == true)
+precondition(PlainSpeech.policy.contains("读者需要复述"))
+precondition(Field.decode("学术｜一篇语义学论文", fallback: .science).1 == "一篇语义学论文")
+precondition(Field.decode("学术｜一篇语义学论文", fallback: .science).0 == .auto)
+precondition(Field.decode("A|B", fallback: .auto).1 == "A|B")
+precondition(Field.decode(#"{"domain":"设计","text":"甲|乙"}"#, fallback: .auto).1 == "甲|乙")
+precondition(Field.decode(#"{"domain":"语言学","text":"论文"}"#, fallback: .science).0 == .auto)
+precondition(Field.decode("{broken", fallback: .auto).1.isEmpty)
+precondition(PlainSpeech.needsRetry("语义学 paper", "一篇文章", .term, .basic))
+precondition(!PlainSpeech.needsRetry("打印机没 paper 了", "打印机没纸了", .sentence, .beginner))
+precondition(!PlainSpeech.needsRetry("HAI", "HAI 可能有多种含义。", .term, .beginner))
+precondition(!PlainSpeech.personChanged("无意间刷到论文", "我无意间刷到论文", .sentence))
+precondition(!PlainSpeech.needsRetry("数学建模", "数学建模就是用算式表示现实问题。", .term, .beginner))
 print("Mac client checks passed")
