@@ -140,6 +140,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private let spinner = NSProgressIndicator(frame: NSMakeRect(138, 63, 18, 18))
     private let close = NSButton()
     private let preview = ReadingView()
+    private var definitions = [String:String]()
     private var reading: NSAttributedString?
     private var readingOrigin = NSPoint.zero
     private let translate = NSButton()
@@ -253,7 +254,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         card.addSubview(selector)
         web.frame = NSMakeRect(169, 110, 84, 30)
         web.title = "联网搜索"
-        web.toolTip = "用当前选区查询网络，可能产生额外费用"
+        web.toolTip = "选区发送给搜索接口，核实后再结合上下文解释，可能额外计费"
         web.bezelStyle = .rounded
         web.controlSize = .small
         web.target = self
@@ -324,6 +325,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         task = nil
         pending = ""
         reading = nil
+        definitions.removeAll()
         preview.string = ""
         spinner.stopAnimation(nil)
         quick.orderOut(nil)
@@ -378,9 +380,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard textView === preview, let original = reading, matchesChat() else { return true }
-        if charIndex >= 0, charIndex < original.length, let token = original.attribute(.link, at: charIndex, effectiveRange: nil) as? String, token.hasPrefix("term:"), let entry = CommunityTerms.index[String(token.dropFirst(5))] {
+        if charIndex >= 0, charIndex < original.length, let token = original.attribute(.link, at: charIndex, effectiveRange: nil) as? String, token.hasPrefix("term:"), let meaning = definitions[String(token.dropFirst(5))] {
             readingOrigin = scroll.contentView.bounds.origin
-            let detail = NSMutableAttributedString(string: "返回译文\n" + entry.meaning,
+            let detail = NSMutableAttributedString(string: "返回译文\n" + meaning,
                 attributes: original.attributes(at: charIndex, effectiveRange: nil))
             let all = NSRange(location: 0, length: detail.length)
             detail.removeAttribute(.link, range: all)
@@ -397,7 +399,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         return true
     }
 
-    private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = []) {
+    private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = [], notes: [String:String] = [:]) {
         web.isEnabled = provider != nil
         let loading = body.isEmpty && !controlsHidden
         scroll.isHidden = loading
@@ -411,11 +413,18 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         reading = nil
         preview.linkTextAttributes = [.foregroundColor: ink, .underlineStyle: NSUnderlineStyle.single.rawValue,
                                       .cursor: NSCursor.pointingHand]
-        if mode == .sentence && button.isEmpty && !controlsHidden && provider != nil {
-            for (range, entry) in CommunityTerms.matches(body, field: field, context: pending + " " + context) {
-                guard let name = entry.names.first else { continue }
-                display.addAttribute(.link, value: "term:" + CommunityTerms.key(name), range: range)
-                reading = display
+        definitions = notes
+        if mode == .sentence && button.isEmpty && !controlsHidden {
+            for term in notes.keys.sorted(by: { $0.count > $1.count }) where !term.isEmpty {
+                var start = body.startIndex
+                while let match = body.range(of: term, range: start..<body.endIndex) {
+                    let range = NSRange(match, in: body)
+                    if display.attribute(.link, at: range.location, effectiveRange: nil) == nil {
+                        display.addAttribute(.link, value: "term:" + term, range: range)
+                        reading = display
+                    }
+                    start = match.upperBound
+                }
             }
         }
         preview.textStorage?.setAttributedString(display)
@@ -578,9 +587,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
             if AXUIElementCopyElementAtPosition(app, Float(cursorPoint.x), Float(y), &hit) == .success,
                let node = hit { context = nearby(node, pending) }
         }
-        detected = Field.guess(pending)
-        if detected == .auto { detected = Field.guess(context) }
-        mode = CommunityTerms.exact(pending, field: field, context: context) == nil ? TranslationMode.infer(pending) : .term
+        detected = .auto
+        mode = TranslationMode.infer(pending)
         sendQuick()
     }
 
@@ -700,16 +708,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 self.task = nil
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if error == nil, (200..<300).contains(code), let bytes = data, let answer = WebAnswer.parse(bytes) {
-                    let clean = PlainSpeech.clean(answer.text)
-                    if PlainSpeech.needsRetry(self.pending, clean, self.mode, self.level) {
-                        if self.mode == .term {
-                            self.pop("", CommunityTerms.unknown)
-                            return
-                        }
-                        self.rewrite(clean.isEmpty ? "缺少正文" : clean, links: answer.links)
-                    } else {
-                        self.pop("", clean, links: answer.links)
-                    }
+                    self.explain(evidence: answer)
                     return
                 }
                 let reason: String
@@ -726,76 +725,51 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     @objc private func sendQuick() {
-        if mode == .term, let entry = CommunityTerms.exact(pending, field: field, context: context) {
-            generation += 1
-            task?.cancel()
-            task = nil
-            detected = entry.domain
-            pop("", entry.meaning)
-            return
-        }
-        if mode == .term, let meanings = CommunityTerms.choices(pending, field: field) {
-            generation += 1
-            task?.cancel()
-            task = nil
-            detected = .auto
-            pop("", meanings)
-            return
-        }
         guard provider != nil else {
-            pop("", "本地词库没有匹配结果。可切换领域，或从菜单栏设置 API。")
+            pop("", "请从菜单栏 KNOW-ALL 打开 API 设置，填写地址和 Key。")
             return
         }
-        rewrite("", links: [])
+        explain(evidence: nil)
     }
 
-    private func rewrite(_ correction: String, links: [URL]) {
+    private func explain(evidence: WebAnswer?, correction: String = "") {
         guard matchesChat(), let api = provider, !pending.isEmpty else { return }
         generation += 1
         task?.cancel()
         let id = generation
-        guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field, level: level, context: context, correction: correction) else {
-            pop("请求失败", "未读到有效文字，请重新选句。"); return
+        guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field,
+                level: level, context: context, correction: correction,
+                evidence: evidence?.text ?? "") else {
+            pop("", "未读到有效文字，请重新选句。")
+            return
         }
         pop("", "")
+        if evidence != nil { web.isEnabled = false }
         task = session.dataTask(with: call) { bytes, response, error in
             DispatchQueue.main.async {
-                guard id == self.generation, self.inChat else { return }
+                guard id == self.generation, self.matchesChat() else { return }
                 self.task = nil
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let raw = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
-                let parsed = self.field == .auto ? Field.decode(raw, fallback: self.detected) : (self.field, raw)
-                if self.field == .auto && (200..<300).contains(status) { self.detected = parsed.0 }
-                let ok = error == nil && (200..<300).contains(status)
-                let message = ok ? PlainSpeech.clean(parsed.1) : raw
-                if ok && PlainSpeech.needsRetry(self.pending, message, self.mode, self.level) {
-                    if self.mode == .term && CommunityTerms.vague(message) {
-                        self.pop("", CommunityTerms.unknown)
-                        return
-                    }
-                    if correction.isEmpty {
-                        self.rewrite(message.isEmpty ? "缺少正文" : message, links: links)
-                        return
-                    }
-                    if PlainSpeech.lostPaper(self.pending, message) {
-                        self.pop("", "没能准确保留论文类型。", button: "重试")
-                        return
-                    }
-                    if PlainSpeech.personChanged(self.pending, message, self.mode) {
-                        self.pop("", "没能保留原句的人称。", button: "重试")
-                        return
-                    }
-                    self.pop("", "没能解释清楚，请重试。", button: "重试")
+                guard error == nil, (200..<300).contains(status), raw != Provider.invalidReply else {
+                    self.pop("", raw, button: "重试")
                     return
                 }
-                if message.isEmpty || Provider.asksForSource(message) && message != self.pending {
-                    self.plainRetry = true
-                    self.pop("", "未取得有效结果。", button: "重试")
-                } else {
-                    self.pop("", message, button: ok ? "" : "重试", links: ok ? links : [])
+                let answer = Explanation.parse(raw)
+                let issue = answer?.problem(source: self.pending, mode: self.mode, level: self.level)
+                if let value = answer, issue == nil {
+                    if self.field == .auto && value.domain != .auto { self.detected = value.domain }
+                    self.pop("", value.text, links: evidence?.links ?? [], notes: value.notes)
+                    return
                 }
-
-                self.preview.scrollToBeginningOfDocument(nil)
+                if correction.isEmpty {
+                    let reason = issue ?? "上一次没有可读的答案，请按要求返回完整内容。"
+                    let draft = String((answer?.text ?? "").prefix(400))
+                    self.explain(evidence: evidence, correction: reason + "\n上次回答（仅供检查）\n" + draft)
+                    return
+                }
+                self.plainRetry = answer == nil || Provider.asksForSource(answer?.text ?? "")
+                self.pop("", "没能解释清楚，请重试。", button: "重试")
             }
         }
         task?.resume()
