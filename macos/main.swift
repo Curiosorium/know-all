@@ -705,6 +705,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 if error == nil, (200..<300).contains(code), let bytes = data, let answer = WebAnswer.parse(bytes) {
                     let clean = PlainSpeech.clean(answer.text)
                     if PlainSpeech.needsRetry(self.pending, clean, self.mode, self.level) {
+                        if self.mode == .term {
+                            self.pop("", CommunityTerms.unknown)
+                            return
+                        }
                         self.rewrite(clean.isEmpty ? "缺少正文" : clean, links: answer.links)
                     } else {
                         self.pop("", clean, links: answer.links)
@@ -724,7 +728,17 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         task?.resume()
     }
 
-    @objc private func sendQuick() { rewrite("", links: []) }
+    @objc private func sendQuick() {
+        if let definition = CommunityTerms.lookup(pending, field: field, mode: mode) {
+            generation += 1
+            task?.cancel()
+            task = nil
+            detected = .anime
+            pop("", definition)
+            return
+        }
+        rewrite("", links: [])
+    }
 
     private func rewrite(_ correction: String, links: [URL]) {
         guard matchesChat(), let api = provider, !pending.isEmpty else { return }
@@ -746,6 +760,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 let ok = error == nil && (200..<300).contains(status)
                 let message = ok ? PlainSpeech.clean(parsed.1) : raw
                 if ok && PlainSpeech.needsRetry(self.pending, message, self.mode, self.level) {
+                    if self.mode == .term && CommunityTerms.vague(message) {
+                        self.pop("", CommunityTerms.unknown)
+                        return
+                    }
                     if correction.isEmpty {
                         self.rewrite(message.isEmpty ? "缺少正文" : message, links: links)
                         return
