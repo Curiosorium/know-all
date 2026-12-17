@@ -50,8 +50,14 @@ final class Note: NSObject, NSApplicationDelegate {
     }
 
     // A separate non-activating panel keeps keyboard focus in the chat.
-    private let quick = NSPanel(contentRect: NSMakeRect(0, 0, 360, 210),
-        styleMask: [.titled, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
+    private let quick = NSPanel(contentRect: NSMakeRect(0, 0, 360, 188),
+        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let card = NSView(frame: NSMakeRect(0, 0, 360, 188))
+    private let wordTrack = NSView(frame: NSMakeRect(12, 11, 121, 30))
+    private let levelTrack = NSView(frame: NSMakeRect(144, 11, 204, 30))
+    private let accent = NSView(frame: NSMakeRect(18, 142, 45, 3))
+    private let spinner = NSProgressIndicator(frame: NSMakeRect(171, 85, 18, 18))
+    private let close = NSButton()
     private let preview = NSTextView()
     private let translate = NSButton()
     private var generation = 0
@@ -61,7 +67,7 @@ final class Note: NSObject, NSApplicationDelegate {
     private var field: Field = .auto
     private var level: Background = .beginner
     private var choices = [NSButton]()
-    private let scroll = NSScrollView(frame: NSMakeRect(12, 51, 336, 110))
+    private let scroll = NSScrollView(frame: NSMakeRect(13, 49, 334, 89))
     private var plainRetry = false
     private var anchor = NSPoint.zero
     private var chatPID: pid_t = 0
@@ -114,8 +120,23 @@ final class Note: NSObject, NSApplicationDelegate {
     private var selectionTop: CGFloat = 0
 
     private func prepareQuick() {
-        quick.titleVisibility = .hidden
-        quick.titlebarAppearsTransparent = true
+        quick.isOpaque = false
+        quick.backgroundColor = .clear
+        quick.hasShadow = true
+        quick.contentView = card
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 17
+        card.layer?.borderWidth = 1
+        card.layer?.masksToBounds = true
+        for track in [wordTrack, levelTrack, accent] {
+            track.wantsLayer = true
+            track.layer?.cornerRadius = track === accent ? 1.5 : 9
+            card.addSubview(track)
+        }
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        card.addSubview(spinner)
         quick.isReleasedWhenClosed = false
         quick.hidesOnDeactivate = false
         quick.level = .floating
@@ -123,13 +144,15 @@ final class Note: NSObject, NSApplicationDelegate {
         scroll.drawsBackground = false
         preview.drawsBackground = false
         scroll.hasVerticalScroller = true
-        preview.frame = NSMakeRect(0, 0, 320, 110)
+        preview.frame = NSMakeRect(0, 0, 320, 89)
         preview.isEditable = false
         preview.isVerticallyResizable = true
         preview.autoresizingMask = [.width]
         preview.textContainer?.widthTracksTextView = true
-        preview.textContainerInset = NSMakeSize(9, 9)
+        preview.textContainerInset = NSMakeSize(2, 7)
         preview.font = .systemFont(ofSize: 16)
+        preview.textContainer?.lineFragmentPadding = 4
+        scroll.autohidesScrollers = true
         scroll.documentView = preview
         quick.contentView?.addSubview(scroll)
         let rows = [Field.allCases.map { $0.rawValue }, ["词义","整句"], Background.allCases.map { $0.rawValue }]
@@ -140,20 +163,24 @@ final class Note: NSObject, NSApplicationDelegate {
                 b.isBordered = false
                 b.wantsLayer = true
                 b.layer?.cornerRadius = 7
-                let x = [12,12,130][row] + index * [57,54,52][row]
-                b.frame = NSMakeRect(CGFloat(x), row == 0 ? 170 : 12, row == 0 ? 54 : 50, 28)
+                let x = [10,14,146][row] + index * [60,59,67][row]
+                b.frame = NSMakeRect(CGFloat(x), row == 0 ? 146 : 13, CGFloat([60,58,66][row]), row == 0 ? 36 : 26)
                 choices.append(b)
                 quick.contentView?.addSubview(b)
             }
         }
-        translate.frame = NSMakeRect(286, 10, 70, 32)
+        translate.frame = NSMakeRect(276, 75, 70, 32)
         translate.bezelStyle = .rounded
         translate.target = self
         translate.action = #selector(sendQuick)
         quick.contentView?.addSubview(translate)
-        let close = NSButton(title: "×", target: self, action: #selector(dismissQuick))
-        close.frame = NSMakeRect(310, 168, 40, 32)
-        close.bezelStyle = .rounded
+        close.target = self
+        close.action = #selector(dismissQuick)
+        close.isBordered = false
+        close.title = "×"
+        close.font = .systemFont(ofSize: 21)
+        close.frame = NSMakeRect(316, 148, 32, 32)
+        close.setAccessibilityLabel("关闭")
         close.toolTip = "关闭"
         quick.contentView?.addSubview(close)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(switched(_:)),
@@ -177,13 +204,28 @@ final class Note: NSObject, NSApplicationDelegate {
         watcher = nil
         chatPID = 0
         preview.string = ""
+        spinner.stopAnimation(nil)
         quick.orderOut(nil)
     }
 
     private func pop(_ title: String, _ body: String, button: String = "") {
-        styleChoices()
-        quick.title = ""
-        preview.string = body
+        let loading = body.isEmpty && !pending.isEmpty
+        scroll.isHidden = loading
+        scroll.frame.size.width = button.isEmpty ? 334 : 259
+        preview.frame.size.width = scroll.contentSize.width
+        let ink = styleChoices()
+        if loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 3
+        let font = NSFont.systemFont(ofSize: body.count > 48 ? 15 : 17, weight: .medium)
+        preview.textStorage?.setAttributedString(NSAttributedString(string: body, attributes: [
+            .font: font, .foregroundColor: ink, .paragraphStyle: paragraph]))
+        if let container = preview.textContainer, let manager = preview.layoutManager {
+            manager.ensureLayout(for: container)
+            let height = ceil(manager.usedRect(for: container).height)
+            preview.textContainerInset = NSMakeSize(2, max(3, floor((scroll.contentSize.height - height)/2)))
+            preview.setFrameSize(NSMakeSize(scroll.contentSize.width, max(scroll.contentSize.height, height + 6)))
+        }
         preview.scrollToBeginningOfDocument(nil)
         translate.title = button
         translate.isHidden = button.isEmpty
@@ -307,7 +349,14 @@ final class Note: NSObject, NSApplicationDelegate {
         default: level = Background.allCases[n]
         }
         plainRetry = false
-        sendQuick()
+        generation += 1
+        let ticket = generation
+        task?.cancel()
+        pop("", "")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, self.generation == ticket else { return }
+            self.sendQuick()
+        }
     }
 
     private var activeTags: [Int] {
@@ -315,31 +364,43 @@ final class Note: NSObject, NSApplicationDelegate {
                       20 + Background.allCases.firstIndex(of: level)!]
     }
 
-    private func styleChoices() {
+    private func styleChoices() -> NSColor {
         let colors: [Int]
         switch field {
-        case .auto: colors = [0xF4F4FA,0xDEDDF7,0x7669EF,0x222037]
-        case .science: colors = [0xE7F4FF,0x98D6FF,0x2265EE,0x102B51]
+        case .auto: colors = [0xF4F4FA,0xDEDDF7,0x5942C8,0x222037]
+        case .science: colors = [0xE7F4FF,0x98D6FF,0x184FBF,0x102B51]
         case .business: colors = [0xFFF3DA,0xFFC614,0xC53C17,0x401E19]
-        case .design: colors = [0xF5FFE9,0x70E8B6,0x07844D,0x102F29]
+        case .design: colors = [0xF5FFE9,0x70E8B6,0x056A41,0x102F29]
         case .anime: colors = [0x17133F,0x41329D,0x24D9FA,0xF6F3FF]
         }
         let palette = colors.map { v in
             NSColor(calibratedRed: CGFloat(v >> 16)/255, green: CGFloat((v >> 8) & 255)/255,
                     blue: CGFloat(v & 255)/255, alpha: 1)
         }
-        quick.backgroundColor = palette[0]
+        quick.appearance = NSAppearance(named: field == .anime ? .darkAqua : .aqua)
+        card.layer?.backgroundColor = palette[0].cgColor
+        card.layer?.borderColor = palette[2].withAlphaComponent(0.36).cgColor
+        for track in [wordTrack, levelTrack] {
+            track.isHidden = pending.isEmpty
+            track.layer?.backgroundColor = palette[3].withAlphaComponent(0.07).cgColor
+        }
+        accent.isHidden = pending.isEmpty
+        accent.frame.origin.x = CGFloat(18 + 60 * activeTags[0])
+        accent.layer?.backgroundColor = palette[2].cgColor
         preview.textColor = palette[3]
         preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
         for b in choices {
             let on = activeTags.contains(b.tag)
             b.isHidden = pending.isEmpty
-            b.layer?.backgroundColor = (on ? palette[1] : NSColor.clear).cgColor
-            b.layer?.borderWidth = on ? 1 : 0
-            b.layer?.borderColor = palette[2].cgColor
+            let tab = b.tag < 10
+            b.setAccessibilityValue(on ? "已选" : "未选")
+            b.layer?.backgroundColor = (on && !tab ? palette[1] : NSColor.clear).cgColor
+            let ink = tab && on ? palette[2] : palette[3]
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .foregroundColor: palette[3], .font: NSFont.systemFont(ofSize: 12, weight: on ? .bold : .regular)])
+                .foregroundColor: ink.withAlphaComponent(on ? 1 : 0.78),
+                .font: NSFont.systemFont(ofSize: tab ? 14 : 12, weight: on ? .bold : .regular)])
         }
+        return palette[3]
     }
 
     @objc private func sendQuick() {
@@ -350,7 +411,7 @@ final class Note: NSObject, NSApplicationDelegate {
         guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field, level: level) else {
             pop("请求失败", "未读到有效文字，请重新选句。"); return
         }
-        pop("", "…")
+        pop("", "")
         task = session.dataTask(with: call) { bytes, response, error in
             DispatchQueue.main.async {
                 guard id == self.generation, self.inChat else { return }
