@@ -55,6 +55,7 @@ final class Note: NSObject, NSApplicationDelegate {
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
     private let levelTrack = NSView(frame: NSMakeRect(114, 8, 171, 28))
+    private let web = NSButton()
     private let selector = NSPopUpButton(frame: NSMakeRect(9, 109, 158, 32), pullsDown: false)
     private var detected: Field = .auto
     private var theme: Field { field == .auto ? detected : field }
@@ -168,6 +169,14 @@ final class Note: NSObject, NSApplicationDelegate {
         selector.action = #selector(selectField(_:))
         selector.setAccessibilityLabel("领域")
         card.addSubview(selector)
+        web.frame = NSMakeRect(169, 110, 84, 30)
+        web.title = "联网搜索"
+        web.toolTip = "用当前选区查询网络，可能产生额外费用"
+        web.bezelStyle = .rounded
+        web.controlSize = .small
+        web.target = self
+        web.action = #selector(lookupWeb)
+        card.addSubview(web)
         let rows: [[String]] = [[], ["词义","整句"], Background.allCases.map { $0.rawValue }]
         for (row, labels) in rows.enumerated() {
             for (index, label) in labels.enumerated() {
@@ -224,7 +233,8 @@ final class Note: NSObject, NSApplicationDelegate {
 
     private func dismissQuick() { closeResult() }
 
-    private func pop(_ title: String, _ body: String, button: String = "") {
+    private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = []) {
+        web.isEnabled = true
         let loading = body.isEmpty && !controlsHidden
         scroll.isHidden = loading
         scroll.frame.size.width = button.isEmpty ? 276 : 206
@@ -236,6 +246,11 @@ final class Note: NSObject, NSApplicationDelegate {
         let font = NSFont.systemFont(ofSize: body.count > 32 ? 15 : 16, weight: .medium)
         preview.textStorage?.setAttributedString(NSAttributedString(string: body, attributes: [
             .font: font, .foregroundColor: ink, .paragraphStyle: paragraph]))
+        for (idx, url) in links.enumerated() {
+            let label = " [" + String(idx+1) + " " + (url.host ?? "来源") + "]"
+            preview.textStorage?.append(NSAttributedString(string: label, attributes: [
+                .link: url, .font: NSFont.systemFont(ofSize: 12), .underlineStyle: NSUnderlineStyle.single.rawValue]))
+        }
         if let container = preview.textContainer, let manager = preview.layoutManager {
             manager.ensureLayout(for: container)
             let height = ceil(manager.usedRect(for: container).height)
@@ -467,6 +482,7 @@ final class Note: NSObject, NSApplicationDelegate {
             track.layer?.backgroundColor = palette[3].withAlphaComponent(0.07).cgColor
         }
         selector.isHidden = controlsHidden
+        web.isHidden = controlsHidden
         syncDomain()
         preview.textColor = palette[3]
         preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
@@ -482,6 +498,36 @@ final class Note: NSObject, NSApplicationDelegate {
                 .font: NSFont.systemFont(ofSize: tab ? 14 : 12, weight: on ? .bold : .regular)])
         }
         return palette[3]
+    }
+
+    @objc private func lookupWeb() {
+        guard matchesChat(), let api = provider, !pending.isEmpty,
+              let request = try? api.webRequest(pending, field: theme, level: level, mode: mode) else { return }
+        generation += 1
+        let ticket = generation
+        task?.cancel()
+        pop("", "")
+        web.isEnabled = false
+        task = session.dataTask(with: request) { data, response, error in
+            DispatchQueue.main.async {
+                guard self.generation == ticket, self.matchesChat() else { return }
+                self.task = nil
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if error == nil, (200..<300).contains(code), let bytes = data, let answer = WebAnswer.parse(bytes) {
+                    self.pop("", answer.text, links: answer.links)
+                    return
+                }
+                let reason: String
+                switch code {
+                case 200..<300: reason = "未获得可核实的网页来源。"
+                case 400, 404, 405, 422: reason = "接口或模型可能不支持联网搜索。"
+                case 401, 403, 429: reason = Provider.display(data, status: code)
+                default: reason = "联网搜索失败，请稍后重试。"
+                }
+                self.pop("", reason, button: "翻译")
+            }
+        }
+        task?.resume()
     }
 
     @objc private func sendQuick() {

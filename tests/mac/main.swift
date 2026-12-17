@@ -70,4 +70,13 @@ precondition(Field.decode("【商科】：赚的钱", fallback: .auto).0 == .bus
 precondition(Field.decode("理科\n数量变化的快慢", fallback: .design).0 == .science)
 precondition(Field.decode("二次元|喜欢同一个角色的人", fallback: .science).0 == .anime)
 precondition(Field.decode("表示印刷时多留的边", fallback: .auto).0 == .design)
+let webReq = try api.webRequest("陷印", field: .design, level: .beginner, mode: .term)
+precondition(webReq.url?.absoluteString == "https://example.org/v1/responses")
+let webBody = try JSONSerialization.jsonObject(with: webReq.httpBody!) as! [String:Any]
+precondition(webBody["input"] as? String == "陷印")
+precondition(webBody["tool_choice"] as? String == "required")
+let fixture = #"{"status":"completed","output":[{"type":"web_search_call","status":"completed"},{"type":"message","content":[{"type":"output_text","text":"让两种颜色叠一点","annotations":[{"type":"url_citation","url":"https://example.org/print"}]}]}]}"#
+precondition(WebAnswer.parse(Data(fixture.utf8))?.links.count == 1)
+precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"https:", with:"file:").utf8)) == nil)
+precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"web_search_call", with:"unknown").utf8)) == nil)
 print("Mac client checks passed")
