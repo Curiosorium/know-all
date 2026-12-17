@@ -16,7 +16,7 @@ final class Note: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let box = NSAlert()
         box.messageText = "KNOW-ALL · API 设置"
-        box.informativeText = "兼容 Chat Completions。仅填写可信服务的地址。密钥仅本次有效。微信按 ⇧⌘K 将选区发给该服务，复制回退会先确认。"
+        box.informativeText = "兼容 Chat Completions。仅填写可信服务的地址。密钥仅本次有效。微信按 ⇧⌘K 将选区发给该服务，读不到选区时会复制并直接发送，可能包含整条消息。"
         let form = NSView(frame: NSMakeRect(0, 0, 404, 78))
         let address = NSTextField(string: provider?.endpoint.absoluteString ?? "https://api.openai.com/v1")
         let secret = NSSecureTextField(frame: .zero)
@@ -58,7 +58,10 @@ final class Note: NSObject, NSApplicationDelegate {
     private var task: URLSessionDataTask?
     private var pending = ""
     private var mode: TranslationMode = .term
-    private let switchMode = NSButton()
+    private var field: Field = .auto
+    private var level: Background = .beginner
+    private var choices = [NSButton]()
+    private let scroll = NSScrollView(frame: NSMakeRect(12, 51, 336, 110))
     private var plainRetry = false
     private var anchor = NSPoint.zero
     private var chatPID: pid_t = 0
@@ -117,9 +120,10 @@ final class Note: NSObject, NSApplicationDelegate {
         quick.hidesOnDeactivate = false
         quick.level = .floating
         quick.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let scroll = NSScrollView(frame: NSMakeRect(12, 50, 336, 148))
+        scroll.drawsBackground = false
+        preview.drawsBackground = false
         scroll.hasVerticalScroller = true
-        preview.frame = NSMakeRect(0, 0, 320, 148)
+        preview.frame = NSMakeRect(0, 0, 320, 110)
         preview.isEditable = false
         preview.isVerticallyResizable = true
         preview.autoresizingMask = [.width]
@@ -128,18 +132,29 @@ final class Note: NSObject, NSApplicationDelegate {
         preview.font = .systemFont(ofSize: 16)
         scroll.documentView = preview
         quick.contentView?.addSubview(scroll)
-        translate.frame = NSMakeRect(9, 9, 116, 32)
+        let rows = [Field.allCases.map { $0.rawValue }, ["词义","整句"], Background.allCases.map { $0.rawValue }]
+        for (row, labels) in rows.enumerated() {
+            for (index, label) in labels.enumerated() {
+                let b = NSButton(title: label, target: self, action: #selector(choose(_:)))
+                b.tag = row * 10 + index
+                b.isBordered = false
+                b.wantsLayer = true
+                b.layer?.cornerRadius = 7
+                let x = [12,12,130][row] + index * [57,54,52][row]
+                b.frame = NSMakeRect(CGFloat(x), row == 0 ? 170 : 12, row == 0 ? 54 : 50, 28)
+                choices.append(b)
+                quick.contentView?.addSubview(b)
+            }
+        }
+        translate.frame = NSMakeRect(286, 10, 70, 32)
         translate.bezelStyle = .rounded
         translate.target = self
         translate.action = #selector(sendQuick)
         quick.contentView?.addSubview(translate)
-        switchMode.frame = NSMakeRect(126, 9, 123, 32)
-        switchMode.bezelStyle = .rounded
-        switchMode.target = self
-        switchMode.action = #selector(toggleMode)
-        quick.contentView?.addSubview(switchMode)
-        let close = NSButton(title: "关闭", target: self, action: #selector(dismissQuick))
-        close.frame = NSMakeRect(254, 9, 96, 32)
+        let close = NSButton(title: "×", target: self, action: #selector(dismissQuick))
+        close.frame = NSMakeRect(310, 168, 40, 32)
+        close.bezelStyle = .rounded
+        close.toolTip = "关闭"
         quick.contentView?.addSubview(close)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(switched(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -166,7 +181,7 @@ final class Note: NSObject, NSApplicationDelegate {
     }
 
     private func pop(_ title: String, _ body: String, button: String = "") {
-        switchMode.isHidden = true
+        styleChoices()
         quick.title = ""
         preview.string = body
         preview.scrollToBeginningOfDocument(nil)
@@ -225,7 +240,7 @@ final class Note: NSObject, NSApplicationDelegate {
                                          &value) == .success,
            let raw = value as? String, let text = Provider.readable(raw) {
             locate(element as! AXUIElement)
-            accept(text, verified: true)
+            accept(text)
         } else {
             copySelection(generation, attempts: 35)
         }
@@ -256,8 +271,11 @@ final class Note: NSObject, NSApplicationDelegate {
     private func readNewCopy(_ id: Int, before: Int, attempts: Int) {
         guard generation == id, inChat else { return }
         let board = NSPasteboard.general
-        if board.changeCount != before, let raw = board.string(forType: .string), let text = Provider.readable(raw) {
-            accept(text, verified: false)
+        if board.changeCount == before + 1, board.pasteboardItems?.count == 1,
+           board.availableType(from: [.fileURL, .png, .tiff]) == nil,
+           let raw = board.string(forType: .string), let text = Provider.readable(raw),
+           board.changeCount == before + 1 {
+            accept(text)
         } else if attempts > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 self.readNewCopy(id, before: before, attempts: attempts - 1)
@@ -267,7 +285,7 @@ final class Note: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func accept(_ text: String, verified: Bool) {
+    private func accept(_ text: String) {
         guard matchesChat() else { return }
         plainRetry = false
         pending = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -277,30 +295,59 @@ final class Note: NSObject, NSApplicationDelegate {
             return
         }
         mode = TranslationMode.infer(pending)
-        if verified {
-            sendQuick()
-        } else {
-            pop("", pending, button: mode == .term ? "发送并查词" : "发送并改写")
+        sendQuick()
+    }
+
+    @objc private func choose(_ button: NSButton) {
+        if activeTags.contains(button.tag) { return }
+        let n = button.tag % 10
+        switch button.tag / 10 {
+        case 0: field = Field.allCases[n]
+        case 1: mode = n == 0 ? .term : .sentence
+        default: level = Background.allCases[n]
         }
-    }
-
-    private func offerSwitch() {
-        switchMode.title = mode == .term ? "改写整句" : "查词义"
-        switchMode.isHidden = false
-    }
-
-    @objc private func toggleMode() {
-        mode = mode == .term ? .sentence : .term
         plainRetry = false
         sendQuick()
     }
 
+    private var activeTags: [Int] {
+        [Field.allCases.firstIndex(of: field)!, mode == .term ? 10 : 11,
+                      20 + Background.allCases.firstIndex(of: level)!]
+    }
+
+    private func styleChoices() {
+        let colors: [Int]
+        switch field {
+        case .auto: colors = [0xF4F4FA,0xDEDDF7,0x7669EF,0x222037]
+        case .science: colors = [0xE7F4FF,0x98D6FF,0x2265EE,0x102B51]
+        case .business: colors = [0xFFF3DA,0xFFC614,0xC53C17,0x401E19]
+        case .design: colors = [0xF5FFE9,0x70E8B6,0x07844D,0x102F29]
+        case .anime: colors = [0x17133F,0x41329D,0x24D9FA,0xF6F3FF]
+        }
+        let palette = colors.map { v in
+            NSColor(calibratedRed: CGFloat(v >> 16)/255, green: CGFloat((v >> 8) & 255)/255,
+                    blue: CGFloat(v & 255)/255, alpha: 1)
+        }
+        quick.backgroundColor = palette[0]
+        preview.textColor = palette[3]
+        preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
+        for b in choices {
+            let on = activeTags.contains(b.tag)
+            b.isHidden = pending.isEmpty
+            b.layer?.backgroundColor = (on ? palette[1] : NSColor.clear).cgColor
+            b.layer?.borderWidth = on ? 1 : 0
+            b.layer?.borderColor = palette[2].cgColor
+            b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+                .foregroundColor: palette[3], .font: NSFont.systemFont(ofSize: 12, weight: on ? .bold : .regular)])
+        }
+    }
 
     @objc private func sendQuick() {
         guard matchesChat(), let api = provider, !pending.isEmpty else { return }
         generation += 1
+        task?.cancel()
         let id = generation
-        guard let call = try? api.request(pending, mode: mode, plain: plainRetry) else {
+        guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field, level: level) else {
             pop("请求失败", "未读到有效文字，请重新选句。"); return
         }
         pop("", "…")
@@ -311,11 +358,11 @@ final class Note: NSObject, NSApplicationDelegate {
                 let message = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
                 if Provider.asksForSource(message) && message != self.pending {
                     self.plainRetry = true
-                    self.pop("", "未取得有效结果。", button: "兼容重试")
+                    self.pop("", "未取得有效结果。", button: "重试")
                 } else {
-                    self.pop("", message, button: "重试")
+                    self.pop("", message, button: (200..<300).contains(status) && error == nil ? "" : "重试")
                 }
-                self.offerSwitch()
+
                 self.preview.scrollToBeginningOfDocument(nil)
             }
         }

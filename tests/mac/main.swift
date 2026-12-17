@@ -34,4 +34,16 @@ for plain in [true, false] {
     precondition(input.hasSuffix("直接解释这个词或短语：\n陷印"))
     precondition(!input.contains("改写"))
 }
+for field in Field.allCases {
+    for level in Background.allCases {
+        for mode in [TranslationMode.term, .sentence] {
+            let query = try api.request("测试", mode: mode, field: field, level: level)
+            let body = try JSONSerialization.jsonObject(with: query.httpBody!) as! [String:Any]
+            let messages = body["messages"] as! [[String:String]]
+            let prompt = messages[0]["content"]!
+            precondition(prompt.contains(field.guide) && prompt.contains(level.guide))
+            precondition(prompt.contains(mode == .term ? "24字" : "45字"))
+        }
+    }
+}
 print("Mac client checks passed")
