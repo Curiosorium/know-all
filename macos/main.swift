@@ -2,6 +2,61 @@ import AppKit
 import Carbon
 import ApplicationServices
 
+final class ResizeRim: NSView {
+    var changed: ((NSRect, Bool) -> Void)?
+    private var start = NSPoint.zero
+    private var original = NSRect.zero
+    private var edges = 0
+
+    private func sides(_ p: NSPoint) -> Int {
+        let corner = (p.x < 16 || p.x > bounds.width - 16) && (p.y < 16 || p.y > bounds.height - 16)
+        let pad: CGFloat = corner ? 16 : 6
+        let horizontal = p.x < pad ? 1 : (p.x > bounds.width - pad ? 2 : 0)
+        let vertical = p.y < pad ? 4 : (p.y > bounds.height - pad ? 8 : 0)
+        return horizontal | vertical
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        return bounds.contains(p) && sides(p) != 0 ? self : nil
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() {
+        let w = bounds.width, h = bounds.height
+        for x: CGFloat in [0, w-6] { addCursorRect(NSMakeRect(x,16,6,h-32), cursor: .resizeLeftRight) }
+        for y: CGFloat in [0, h-6] { addCursorRect(NSMakeRect(16,y,w-32,6), cursor: .resizeUpDown) }
+        for x: CGFloat in [0, w-16] {
+            for y: CGFloat in [0, h-16] { addCursorRect(NSMakeRect(x,y,16,16), cursor: .crosshair) }
+        }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.45).setStroke()
+        for d: CGFloat in [12,16] {
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: bounds.width-d, y: 4))
+            path.line(to: NSPoint(x: bounds.width-4, y: d))
+            path.stroke()
+        }
+    }
+    override func mouseDown(with event: NSEvent) {
+        guard let win = window else { return }
+        original = win.frame
+        start = NSEvent.mouseLocation
+        edges = sides(convert(event.locationInWindow, from: nil))
+        if event.clickCount == 2 { edges = 0; changed?(original, true) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard edges != 0 else { return }
+        let now = NSEvent.mouseLocation
+        let dx = round(now.x-start.x), dy = round(now.y-start.y)
+        let x = edges & 1 != 0 ? min(original.minX+dx, original.maxX-294) : original.minX
+        let y = edges & 4 != 0 ? min(original.minY+dy, original.maxY-144) : original.minY
+        let right = edges & 2 != 0 ? max(original.maxX+dx, original.minX+294) : original.maxX
+        let top = edges & 8 != 0 ? max(original.maxY+dy, original.minY+144) : original.maxY
+        changed?(NSMakeRect(x,y,right-x,top-y), false)
+    }
+}
+
 final class Note: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var provider: Provider?
@@ -52,6 +107,9 @@ final class Note: NSObject, NSApplicationDelegate {
     // A separate non-activating panel keeps keyboard focus in the chat.
     private let quick = NSPanel(contentRect: NSMakeRect(0, 0, 294, 144),
         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let rim = ResizeRim(frame: .zero)
+    private var preferred = NSMakeSize(294,144)
+    private var available = NSRect.zero
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
     private let levelTrack = NSView(frame: NSMakeRect(114, 8, 171, 28))
@@ -205,6 +263,17 @@ final class Note: NSObject, NSApplicationDelegate {
         close.setAccessibilityLabel("关闭")
         close.toolTip = "关闭"
         quick.contentView?.addSubview(close)
+        card.addSubview(rim)
+        rim.changed = { [weak self] proposed, reset in
+            guard let self = self, self.quick.isVisible else { return }
+            let rect = reset ? NSMakeRect(proposed.minX, proposed.maxY-144, 294, 144)
+                             : proposed.intersection(self.available)
+            guard rect.width >= 294, rect.height >= 144 else { return }
+            self.preferred = rect.size
+            self.quick.setFrame(rect, display: false)
+            self.layoutPopup()
+            self.quick.displayIfNeeded()
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(switched(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
@@ -233,12 +302,36 @@ final class Note: NSObject, NSApplicationDelegate {
 
     private func dismissQuick() { closeResult() }
 
+    private func layoutPopup() {
+        let w = quick.frame.width, h = quick.frame.height
+        let dx = w-294, dy = h-144
+        selector.frame.origin.y = h-35
+        close.frame.origin = NSPoint(x:w-38, y:h-35)
+        web.frame.origin = NSPoint(x:w-125, y:h-34)
+        levelTrack.frame.origin.x = 114+dx
+        for b in choices where b.tag >= 20 {
+            b.frame.origin.x = 116 + dx + CGFloat(b.tag-20)*56
+        }
+        translate.frame.origin = NSPoint(x:w-76, y:56+floor(dy/2))
+        spinner.frame.origin = NSPoint(x:floor(w/2)-9, y:floor(h/2)-9)
+        scroll.frame = NSMakeRect(9,40,w-(translate.isHidden ? 18 : 88),h-78)
+        preview.textContainerInset = NSMakeSize(2,3)
+        preview.frame.size.width = scroll.contentSize.width
+        if let container = preview.textContainer, let manager = preview.layoutManager {
+            manager.ensureLayout(for: container)
+            let height = ceil(manager.usedRect(for: container).height)
+            preview.textContainerInset = NSMakeSize(2, max(3, floor((scroll.contentSize.height - height)/2)))
+            preview.setFrameSize(NSMakeSize(scroll.contentSize.width, max(scroll.contentSize.height, height + 6)))
+        }
+        rim.frame = card.bounds
+        rim.needsDisplay = true
+        quick.invalidateCursorRects(for: rim)
+    }
+
     private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = []) {
         web.isEnabled = true
         let loading = body.isEmpty && !controlsHidden
         scroll.isHidden = loading
-        scroll.frame.size.width = button.isEmpty ? 276 : 206
-        preview.frame.size.width = scroll.contentSize.width
         let ink = styleChoices()
         if loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         let paragraph = NSMutableParagraphStyle()
@@ -251,13 +344,6 @@ final class Note: NSObject, NSApplicationDelegate {
             preview.textStorage?.append(NSAttributedString(string: label, attributes: [
                 .link: url, .font: NSFont.systemFont(ofSize: 12), .underlineStyle: NSUnderlineStyle.single.rawValue]))
         }
-        if let container = preview.textContainer, let manager = preview.layoutManager {
-            manager.ensureLayout(for: container)
-            let height = ceil(manager.usedRect(for: container).height)
-            preview.textContainerInset = NSMakeSize(2, max(3, floor((scroll.contentSize.height - height)/2)))
-            preview.setFrameSize(NSMakeSize(scroll.contentSize.width, max(scroll.contentSize.height, height + 6)))
-        }
-        preview.scrollToBeginningOfDocument(nil)
         translate.title = button
         translate.isHidden = button.isEmpty
 
@@ -265,14 +351,20 @@ final class Note: NSObject, NSApplicationDelegate {
             dismissQuick(); return
         }
         let area = screen.visibleFrame.intersection(chatBounds).insetBy(dx: 4, dy: 4)
-        let size = quick.frame.size
-        guard area.width >= size.width, area.height >= size.height else {
+        available = area
+        let size = NSMakeSize(min(preferred.width,area.width), min(preferred.height,area.height))
+        guard !area.isNull, size.width >= 294, size.height >= 144 else {
             dismissQuick(); return
         }
         let below = anchor.y - size.height - 10
         let y = below >= area.minY ? below : selectionTop + 10
-        quick.setFrameOrigin(NSPoint(x: max(area.minX, min(anchor.x, area.maxX - size.width)),
-                                     y: max(area.minY, min(y, area.maxY - size.height))))
+        if !quick.isVisible {
+            let x = max(area.minX, min(anchor.x, area.maxX-size.width))
+            let originY = max(area.minY, min(y, area.maxY-size.height))
+            quick.setFrame(NSMakeRect(x,originY,size.width,size.height), display: false)
+        }
+        layoutPopup()
+        preview.scrollToBeginningOfDocument(nil)
         quick.orderFrontRegardless()
     }
 
