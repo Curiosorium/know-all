@@ -21,26 +21,30 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
 
     @objc func settings() {
         guard !settingsOpen else { return }
+        dismissQuick()
         settingsOpen = true
         defer { settingsOpen = false }
         NSApp.activate(ignoringOtherApps: true)
         let box = NSAlert()
         box.messageText = "KNOW-ALL · API 设置"
         box.informativeText = "兼容 Chat Completions。仅填写可信服务的地址。密钥仅本次有效，发送前可检查原文。"
-        let form = NSView(frame: NSMakeRect(0, 0, 390, 118))
+        let form = NSView(frame: NSMakeRect(0, 0, 404, 158))
         let address = NSTextField(string: provider?.endpoint.absoluteString ?? "https://api.openai.com/v1")
         let secret = NSSecureTextField(frame: .zero)
         secret.placeholderString = "API Key"
         let model = NSTextField(string: provider?.model ?? "gpt-4o-mini")
         let fields: [NSTextField] = [address, secret, model]
         for (i, field) in fields.enumerated() {
-            let y = CGFloat(84 - 40*i)
+            let y = CGFloat(124 - 40*i)
             let label = NSTextField(labelWithString: ["API URL","Key","模型"][i])
             label.frame = NSMakeRect(0,y,76,22)
             field.frame = NSMakeRect(80,y,308,26)
             form.addSubview(label)
             form.addSubview(field)
         }
+        let auto = NSButton(checkboxWithTitle: "⇧⌘K 直接发送微信选区并翻译（复制时仍确认）", target: nil, action: nil)
+        auto.frame = NSMakeRect(0, 1, 404, 30)
+        form.addSubview(auto)
         address.nextKeyView = secret
         secret.nextKeyView = model
         box.accessoryView = form
@@ -60,41 +64,200 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 provider = next
             } else { return }
             reset()
+            direct = provider != nil && auto.state == .on
             panel.title = cloud ? "KNOW-ALL · API" : "KNOW-ALL · 离线示例"
             item.button?.title = cloud ? "KNOW-ALL · API" : "KNOW-ALL"
             return
         }
     }
 
-    @objc func selection() {
-        guard !settingsOpen else { return }
-        guard AXIsProcessTrusted() else {
-            show("")
-            result.string = "请在系统设置 → 隐私与安全性 → 辅助功能中允许本程序或启动它的终端。也可复制消息按 ⇧⌘J。"
-            return
-        }
-        var focused: CFTypeRef?
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),
-              kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let element = focused, CFGetTypeID(element) == AXUIElementGetTypeID(),
-              AXUIElementCopyAttributeValue(element as! AXUIElement,
-              kAXSelectedTextAttribute as CFString, &value) == .success,
-              let text = value as? String, !text.isEmpty else {
-            show("")
-            result.string = "未取得当前选区。请复制完整消息，按 ⇧⌘J 后在便签中选词。"
-            return
-        }
-        show(text)
-        source.setSelectedRange(NSRange(location: 0, length: (source.string as NSString).length))
+    // A separate non-activating panel keeps keyboard focus in the chat.
+    private let quick = NSPanel(contentRect: NSMakeRect(0, 0, 360, 210),
+        styleMask: [.titled, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
+    private let preview = NSTextView()
+    private let translate = NSButton()
+    private var generation = 0
+    private var task: URLSessionDataTask?
+    private var pending = ""
+    private var anchor = NSPoint.zero
+    private var chatPID: pid_t = 0
+    private var direct = false
+
+    private func prepareQuick() {
+        quick.title = "KNOW-ALL"
+        quick.isReleasedWhenClosed = false
+        quick.hidesOnDeactivate = false
+        quick.level = .floating
+        quick.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let scroll = NSScrollView(frame: NSMakeRect(12, 50, 336, 148))
+        scroll.hasVerticalScroller = true
+        preview.frame = NSMakeRect(0, 0, 320, 148)
+        preview.isEditable = false
+        preview.isVerticallyResizable = true
+        preview.autoresizingMask = [.width]
+        preview.textContainer?.widthTracksTextView = true
+        preview.textContainerInset = NSMakeSize(9, 9)
+        preview.font = .systemFont(ofSize: 16)
+        scroll.documentView = preview
+        quick.contentView?.addSubview(scroll)
+        translate.frame = NSMakeRect(9, 9, 181, 32)
+        translate.bezelStyle = .rounded
+        translate.target = self
+        translate.action = #selector(sendQuick)
+        quick.contentView?.addSubview(translate)
+        let close = NSButton(title: "关闭", target: self, action: #selector(dismissQuick))
+        close.frame = NSMakeRect(254, 9, 96, 32)
+        quick.contentView?.addSubview(close)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(switched(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
+    @objc private func switched(_ note: Notification) {
+        if chatPID != 0 && !inChat { dismissQuick() }
+    }
+
+    private var inChat: Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == chatPID
+    }
+
+    @objc private func dismissQuick() {
+        generation += 1
+        task?.cancel()
+        task = nil
+        pending = ""
+        chatPID = 0
+        preview.string = ""
+        quick.orderOut(nil)
+    }
+
+    private func pop(_ title: String, _ body: String, button: String = "") {
+        quick.title = "KNOW-ALL · " + title
+        preview.string = body
+        preview.scrollToBeginningOfDocument(nil)
+        translate.title = button
+        translate.isHidden = button.isEmpty
+        if let area = NSScreen.screens.first(where: { $0.frame.contains(anchor) })?.visibleFrame {
+            let size = quick.frame.size
+            let below = anchor.y - size.height - 14
+            let y = below < area.minY ? anchor.y + 14 : below
+            quick.setFrameOrigin(NSPoint(x: max(area.minX, min(anchor.x + 12, area.maxX - size.width)),
+                                         y: max(area.minY, min(y, area.maxY - size.height))))
+        }
+        quick.orderFrontRegardless()
+    }
+
+    @objc func selection() {
+        guard !settingsOpen else { return }
+        dismissQuick()
+        anchor = NSEvent.mouseLocation
+        guard let chat = NSWorkspace.shared.frontmostApplication,
+              ["com.tencent.xinWeChat", "com.tencent.WeChat", "com.tencent.WeChatMac"].contains(chat.bundleIdentifier ?? "") else {
+            pop("微信选句", "请在 Mac 微信里选句，再按 ⇧⌘K。当前应用：\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "未知")。")
+            return
+        }
+        chatPID = chat.processIdentifier
+        guard provider != nil else {
+            pop("尚未连接 API", "请从菜单栏 KNOW-ALL → API 设置填写地址、Key 和模型，点「启用 API」。")
+            return
+        }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrustedWithOptions(options) else {
+            pop("需要辅助功能权限", "请在系统设置 → 隐私与安全性 → 辅助功能中允许启动程序的终端或 KNOW-ALL。也可以复制后按 ⇧⌘J。")
+            return
+        }
+        let appElement = AXUIElementCreateApplication(chatPID)
+        AXUIElementSetMessagingTimeout(appElement, 0.4)
+        var focused: CFTypeRef?
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString,
+                                         &focused) == .success,
+           let element = focused, CFGetTypeID(element) == AXUIElementGetTypeID(),
+           AXUIElementCopyAttributeValue(element as! AXUIElement, kAXSelectedTextAttribute as CFString,
+                                         &value) == .success,
+           let text = value as? String, !text.isEmpty {
+            accept(text, verified: true)
+        } else {
+            copySelection(generation, attempts: 35)
+        }
+    }
+
+    private func copySelection(_ id: Int, attempts: Int) {
+        guard id == generation, inChat else { return }
+        // Wait for the shortcut modifiers to lift before posting a single Copy to WeChat.
+        if !NSEvent.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty {
+            guard attempts > 0 else { pop("请松开按键", "请轻按一次 ⇧⌘K 后松开。"); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                self.copySelection(id, attempts: attempts - 1)
+            }
+            return
+        }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_C), keyDown: false) else {
+            pop("无法复制", "请手动复制后按 ⇧⌘J。"); return
+        }
+        let before = NSPasteboard.general.changeCount
+        for event in [down, up] {
+            event.flags = .maskCommand
+            event.postToPid(chatPID)
+        }
+        readNewCopy(id, before: before, attempts: 20)
+    }
+
+    private func readNewCopy(_ id: Int, before: Int, attempts: Int) {
+        guard generation == id, inChat else { return }
+        let board = NSPasteboard.general
+        if board.changeCount != before, let text = board.string(forType: .string), !text.isEmpty {
+            accept(text, verified: false)
+        } else if attempts > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                self.readNewCopy(id, before: before, attempts: attempts - 1)
+            }
+        } else {
+            pop("未取得选区", "请确认微信允许复制这段文字，或右键复制消息后按 ⇧⌘J。")
+        }
+    }
+
+    private func accept(_ text: String, verified: Bool) {
+        guard inChat else { return }
+        pending = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pending.isEmpty, pending.unicodeScalars.count <= 4000 else {
+            pending = ""
+            pop("请重新选句", "选区为空或超出 4000 字。")
+            return
+        }
+        if verified && direct {
+            sendQuick()
+        } else {
+            let host = provider?.endpoint.host ?? ""
+            pop(verified ? "选区 → " + host : "核对复制内容 → " + host, pending, button: "发送并翻译")
+        }
+    }
+
+    @objc private func sendQuick() {
+        guard inChat, let api = provider, !pending.isEmpty else { return }
+        generation += 1
+        let id = generation
+        let fields = ["context":pending, "focus":pending, "task":"sentence",
+                      "domain":"根据原句自动识别", "level":reader.titleOfSelectedItem ?? "零背景"]
+        guard let call = try? api.request(fields) else { pop("请求失败", "请重新选句。"); return }
+        pop("中译中", "正在改写选中的原句…")
+        task = session.dataTask(with: call) { bytes, response, error in
+            DispatchQueue.main.async {
+                guard id == self.generation, self.inChat else { return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let message = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
+                self.pop("中译中", message, button: "重新翻译")
+            }
+        }
+        task?.resume()
+    }
     var hotKey: EventHotKeyRef?
     var handler: EventHandlerRef?
     var previous: NSRunningApplication?
     var request: URLSessionDataTask?
     var revision = 0
     func applicationDidFinishLaunching(_ notification: Notification) {
+        prepareQuick()
         panel.delegate = self
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -104,7 +267,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         item.button?.title = "know-all"
         let menu = NSMenu()
         menu.addItem(withTitle: "API 设置…", action: #selector(settings), keyEquivalent: ",").target = self
-        let pick = menu.addItem(withTitle: "读取当前选区", action: #selector(selection), keyEquivalent: "")
+        let pick = menu.addItem(withTitle: "微信选句翻译", action: #selector(selection), keyEquivalent: "")
         pick.target = self
         let open = menu.addItem(withTitle: "读取复制的消息", action: #selector(readMessage), keyEquivalent: "")
         open.target = self
@@ -199,6 +362,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     @objc func sample(_ sender: NSMenuItem) { show(examples[sender.tag]) }
 
     func show(_ text: String) {
+        dismissQuick()
         if !NSApp.isActive { previous = NSWorkspace.shared.frontmostApplication }
         source.string = text.trimmingCharacters(in: .whitespacesAndNewlines)
         source.setSelectedRange(NSMakeRange(0, 0))
