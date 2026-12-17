@@ -48,6 +48,8 @@ enum CommunityTerms {
         let names: [String]
         let meaning: String
         let clues: [String]
+        let shared: [String]?
+        let direct: Bool?
         var domain: Field { Field(rawValue: field) ?? .auto }
 
         func accepts(_ selected: Field, _ context: String) -> Bool {
@@ -82,16 +84,49 @@ enum CommunityTerms {
         return table
     }()
 
+    static let alternatives: [String:[Entry]] = {
+        var table = [String:[Entry]]()
+        for entry in entries {
+            for alias in entry.shared ?? [] { table[key(alias), default: []].append(entry) }
+        }
+        return table
+    }()
+
+    static func candidates(_ word: String, field: Field) -> [Entry] {
+        (alternatives[key(word)] ?? []).filter { field == .auto || field == $0.domain }
+    }
+
+    static func resolve(_ word: String, field: Field, evidence: String) -> Entry? {
+        if let entry = index[word] {
+            if entry.direct == true && (field == .auto || field == entry.domain) { return entry }
+            return entry.accepts(field, evidence) ? entry : nil
+        }
+        let options = candidates(word, field: field)
+        if options.count == 1 && field != .auto { return options.first }
+        let supported = options.filter { entry in
+            entry.clues.contains { evidence.localizedCaseInsensitiveContains($0) }
+        }
+        return supported.count == 1 ? supported.first : nil
+    }
+
+    static func normalizedTerm(_ source: String) -> String {
+        key(source.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
+    }
+
     static func exact(_ source: String, field: Field, context: String = "") -> Entry? {
-        let word = key(source.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)))
-        guard let entry = index[word], entry.accepts(field, context) else { return nil }
-        return entry
+        resolve(normalizedTerm(source), field: field, evidence: context)
+    }
+
+    static func choices(_ source: String, field: Field) -> String? {
+        let options = candidates(normalizedTerm(source), field: field)
+        guard options.count > 1 else { return nil }
+        return options.compactMap { $0.names.first }.joined(separator: " / ")
     }
 
     // Match longer phrases first and don't find English abbreviations inside words.
     private static let pattern: NSRegularExpression? = {
         guard !index.isEmpty else { return nil }
-        let pieces = index.keys.sorted { $0.count > $1.count }.map { name -> String in
+        let pieces = (Array(index.keys) + Array(alternatives.keys)).sorted { $0.count > $1.count }.map { name -> String in
             let escaped = NSRegularExpression.escapedPattern(for: name)
                 .replacingOccurrences(of: " ", with: #"\s+"#)
             return name.first?.isASCII == true ? "(?<![a-z0-9_])" + escaped + "(?![a-z0-9_])" : escaped
@@ -104,8 +139,7 @@ enum CommunityTerms {
         let ns = text as NSString
         let evidence = text + " " + context
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            guard let entry = index[key(ns.substring(with: match.range))],
-                  entry.accepts(field, evidence) else { return nil }
+            guard let entry = resolve(key(ns.substring(with: match.range)), field: field, evidence: evidence) else { return nil }
             return (match.range, entry)
         }
     }
@@ -115,7 +149,8 @@ enum CommunityTerms {
         var lines = [String]()
         for (_, entry) in matches(text, field: field, context: context) {
             guard let name = entry.names.first, seen.insert(name).inserted else { continue }
-            lines.append(entry.names.joined(separator: "/") + "：" + entry.meaning)
+            let label = (entry.names + (entry.shared ?? [])).joined(separator: "/")
+            lines.append(label + "：" + entry.meaning)
             if lines.count == 5 { break }
         }
         return lines.isEmpty ? "" : "\n词库仅供辨义。保留原句语气，按上下文选用，不照抄例子。谐音优先还原原名。\n" + lines.joined(separator: "\n")

@@ -734,6 +734,14 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
             pop("", entry.meaning)
             return
         }
+        if mode == .term, let meanings = CommunityTerms.choices(pending, field: field) {
+            generation += 1
+            task?.cancel()
+            task = nil
+            detected = .auto
+            pop("", meanings)
+            return
+        }
         guard provider != nil else {
             pop("", "本地词库没有匹配结果。可切换领域，或从菜单栏设置 API。")
             return
