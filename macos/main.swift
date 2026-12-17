@@ -68,7 +68,11 @@ final class ResizeGrip: NSView {
     }
 }
 
-final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class ReadingView: NSTextView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var provider: Provider?
     var selecting: EventHotKeyRef?
@@ -135,7 +139,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var cursorPoint = NSPoint.zero
     private let spinner = NSProgressIndicator(frame: NSMakeRect(138, 63, 18, 18))
     private let close = NSButton()
-    private let preview = NSTextView()
+    private let preview = ReadingView()
+    private var reading: NSAttributedString?
+    private var readingOrigin = NSPoint.zero
     private let translate = NSButton()
     private var generation = 0
     private var task: URLSessionDataTask?
@@ -226,6 +232,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         scroll.hasVerticalScroller = true
         preview.frame = NSMakeRect(0, 0, 276, 66)
         preview.isEditable = false
+        preview.isSelectable = true
+        preview.delegate = self
         preview.isVerticallyResizable = true
         preview.autoresizingMask = [.width]
         preview.textContainer?.widthTracksTextView = true
@@ -315,6 +323,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         task?.cancel()
         task = nil
         pending = ""
+        reading = nil
         preview.string = ""
         spinner.stopAnimation(nil)
         quick.orderOut(nil)
@@ -367,6 +376,27 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         grip.frame.origin = NSMakePoint(w-29,5)
     }
 
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard textView === preview, let original = reading, matchesChat() else { return true }
+        if link as? String == "parameter" {
+            readingOrigin = scroll.contentView.bounds.origin
+            let detail = NSMutableAttributedString(string: "返回译文\n" + PlainSpeech.parameterMeaning,
+                attributes: original.attributes(at: charIndex, effectiveRange: nil))
+            let all = NSRange(location: 0, length: detail.length)
+            detail.removeAttribute(.link, range: all)
+            detail.removeAttribute(.underlineStyle, range: all)
+            detail.addAttribute(.link, value: "back", range: NSRange(location: 0, length: 4))
+            preview.textStorage?.setAttributedString(detail)
+            layoutPopup()
+            preview.scrollToBeginningOfDocument(nil)
+        } else {
+            preview.textStorage?.setAttributedString(original)
+            layoutPopup()
+            preview.scroll(readingOrigin)
+        }
+        return true
+    }
+
     private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = []) {
         web.isEnabled = true
         let loading = body.isEmpty && !controlsHidden
@@ -376,8 +406,18 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         let font = NSFont.systemFont(ofSize: body.count > 32 ? 15 : 16, weight: .medium)
-        preview.textStorage?.setAttributedString(NSAttributedString(string: body, attributes: [
-            .font: font, .foregroundColor: ink, .paragraphStyle: paragraph]))
+        let display = NSMutableAttributedString(string: body, attributes: [
+            .font: font, .foregroundColor: ink, .paragraphStyle: paragraph])
+        reading = nil
+        preview.linkTextAttributes = [.foregroundColor: ink, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                      .cursor: NSCursor.pointingHand]
+        if mode == .sentence && button.isEmpty && !controlsHidden {
+            for range in PlainSpeech.parameterRanges(body) {
+                display.addAttribute(.link, value: "parameter", range: range)
+                reading = display
+            }
+        }
+        preview.textStorage?.setAttributedString(display)
         sourceURLs = links
         sources.isHidden = links.isEmpty
         selector.frame.size.width = links.isEmpty ? 158 : 94
@@ -587,7 +627,11 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let index = Field.allCases.firstIndex(of: theme) else { return }
         selector.selectItem(at: index)
         selector.synchronizeTitleAndSelectedItem()
-        selector.title = theme.rawValue + (field == .auto ? " · 自动" : " · 手动")
+        for (i, option) in Field.allCases.enumerated() {
+            let suffix = i == index && theme != .auto ? (field == .auto ? " · 自动" : " · 手动") : ""
+            selector.item(at: i)?.title = option.rawValue + suffix + "  ▾"
+        }
+        selector.synchronizeTitleAndSelectedItem()
         selector.toolTip = field == .auto ? "当前领域由选区和上下文自动识别；点此可手动指定" : "当前为手动领域；选择“自动”可恢复自动识别"
     }
 
@@ -714,6 +758,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         self.pop("", "没能保留原句的人称。", button: "重试")
                         return
                     }
+                    self.pop("", "没能解释清楚，请重试。", button: "重试")
+                    return
                 }
                 if message.isEmpty || Provider.asksForSource(message) && message != self.pending {
                     self.plainRetry = true

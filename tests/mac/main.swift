@@ -31,8 +31,8 @@ for plain in [true, false] {
     let body = try JSONSerialization.jsonObject(with: query.httpBody!) as! [String:Any]
     let messages = body["messages"] as! [[String:String]]
     let input = messages.last!["content"]!
-    precondition(input.hasSuffix("直接解释这个词或短语：\n陷印"))
-    precondition(!input.contains("改写"))
+    precondition(input.hasSuffix("：\n陷印") && input.contains("解释这个词或短语在当前语境中的具体含义"))
+    precondition(!input.contains("先理解选区再转译"))
 }
 for field in Field.allCases {
     for level in Background.allCases {
@@ -88,7 +88,7 @@ precondition(PlainSpeech.clean("我看了文章。 https://example.org/paper") =
 precondition(!PlainSpeech.personChanged("你觉得呢？", "你怎么看？", .sentence))
 precondition(PlainSpeech.personChanged("我们决定了", "我决定了", .sentence))
 precondition((webBody["instructions"] as? String)?.contains(PlainSpeech.policy) == true)
-precondition(PlainSpeech.policy.contains("读者需要复述"))
+precondition(PlainSpeech.policy.contains("读者能否说出对方谈的对象") && PlainSpeech.policy.contains("本程序无法翻译"))
 precondition(Field.decode("学术｜一篇语义学论文", fallback: .science).1 == "一篇语义学论文")
 precondition(Field.decode("学术｜一篇语义学论文", fallback: .science).0 == .auto)
 precondition(Field.decode("A|B", fallback: .auto).1 == "A|B")
@@ -100,4 +100,15 @@ precondition(!PlainSpeech.needsRetry("打印机没 paper 了", "打印机没纸�
 precondition(!PlainSpeech.needsRetry("HAI", "HAI 可能有多种含义。", .term, .beginner))
 precondition(!PlainSpeech.personChanged("无意间刷到论文", "我无意间刷到论文", .sentence))
 precondition(!PlainSpeech.needsRetry("数学建模", "数学建模就是用算式表示现实问题。", .term, .beginner))
+let sample = "测试还需要一批参数样本。"
+precondition(PlainSpeech.needsRetry(sample, "测试还需要一批参数样本！", .sentence, .beginner))
+precondition(PlainSpeech.needsRetry(sample, "测试还需要一批数据。", .sentence, .basic))
+precondition(!PlainSpeech.needsRetry(sample, "测试还需要一批具体的参数数据。", .sentence, .beginner))
+precondition(PlainSpeech.needsRetry("参数", "参数。", .term, .advanced))
+precondition(!PlainSpeech.needsRetry("参数", PlainSpeech.parameterMeaning, .term, .beginner))
+precondition(Field.decode(#"{"domain":"通用","text":"测试"}"#, fallback: .science).0 == .science)
+precondition(Field.decode("通用｜测试", fallback: .science).0 == .science)
+precondition(PlainSpeech.parameterRanges("暂无记录").isEmpty)
+precondition(PlainSpeech.parameterRanges("📷参数和参数").map { $0.location } == [2, 5])
+precondition(PlainSpeech.parameterRanges("参数数据").first == NSRange(location: 0, length: 2))
 print("Mac client checks passed")
