@@ -405,7 +405,7 @@ final class Note: NSObject, NSApplicationDelegate {
     @objc private func selectField(_ sender: NSPopUpButton) {
         guard Field.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
         let next = Field.allCases[sender.indexOfSelectedItem]
-        guard field != next else { return }
+        guard field != next else { syncDomain(); return }
         field = next
         refreshChoice()
     }
@@ -437,6 +437,14 @@ final class Note: NSObject, NSApplicationDelegate {
                       20 + Background.allCases.firstIndex(of: level)!]
     }
 
+    private func syncDomain() {
+        // The displayed item follows the result. Only user actions change the automatic/manual preference.
+        guard let index = Field.allCases.firstIndex(of: theme) else { return }
+        selector.selectItem(at: index)
+        selector.synchronizeTitleAndSelectedItem()
+        selector.toolTip = field == .auto ? "自动识别" : "手动指定"
+    }
+
     private func styleChoices() -> NSColor {
         let colors: [Int]
         let visibleTheme = theme
@@ -459,9 +467,7 @@ final class Note: NSObject, NSApplicationDelegate {
             track.layer?.backgroundColor = palette[3].withAlphaComponent(0.07).cgColor
         }
         selector.isHidden = controlsHidden
-        selector.item(at: 0)?.title = field == .auto && detected != .auto
-            ? "自动 · " + detected.rawValue + "  ▾" : "自动  ▾"
-        selector.toolTip = field == .auto ? theme.rawValue : nil
+        syncDomain()
         preview.textColor = palette[3]
         preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
         for b in choices {
@@ -493,7 +499,7 @@ final class Note: NSObject, NSApplicationDelegate {
                 self.task = nil
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let raw = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
-                let parsed = Field.decode(raw, fallback: self.detected)
+                let parsed = self.field == .auto ? Field.decode(raw, fallback: self.detected) : (self.field, raw)
                 if self.field == .auto && (200..<300).contains(status) { self.detected = parsed.0 }
                 let message = parsed.1
                 if message.isEmpty || Provider.asksForSource(message) && message != self.pending {
