@@ -2,62 +2,73 @@ import AppKit
 import Carbon
 import ApplicationServices
 
-final class ResizeRim: NSView {
-    var changed: ((NSRect, Bool) -> Void)?
+// A visible, independent drag target inside the panel, even when WeChat owns focus.
+final class ResizeGrip: NSView {
+    var changed: ((NSSize) -> Void)?
     private var start = NSPoint.zero
-    private var original = NSRect.zero
-    private var edges = 0
-
-    private func sides(_ p: NSPoint) -> Int {
-        let corner = (p.x < 16 || p.x > bounds.width - 16) && (p.y < 16 || p.y > bounds.height - 16)
-        let pad: CGFloat = corner ? 16 : 6
-        let horizontal = p.x < pad ? 1 : (p.x > bounds.width - pad ? 2 : 0)
-        let vertical = p.y < pad ? 4 : (p.y > bounds.height - pad ? 8 : 0)
-        return horizontal | vertical
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let p = convert(point, from: superview)
-        return bounds.contains(p) && sides(p) != 0 ? self : nil
-    }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() {
-        let w = bounds.width, h = bounds.height
-        for x: CGFloat in [0, w-6] { addCursorRect(NSMakeRect(x,16,6,h-32), cursor: .resizeLeftRight) }
-        for y: CGFloat in [0, h-6] { addCursorRect(NSMakeRect(16,y,w-32,6), cursor: .resizeUpDown) }
-        for x: CGFloat in [0, w-16] {
-            for y: CGFloat in [0, h-16] { addCursorRect(NSMakeRect(x,y,16,16), cursor: .crosshair) }
+    private var initial = NSSize.zero
+    private var tracking: NSTrackingArea?
+    private lazy var diagonal: NSCursor = {
+        let image = NSImage(size: NSMakeSize(24,24), flipped: false) { _ in
+            let path = NSBezierPath()
+            path.move(to: NSMakePoint(4,20))
+            path.line(to: NSMakePoint(20,4))
+            for (x,y,d): (CGFloat,CGFloat,CGFloat) in [(4,20,7),(20,4,-7)] {
+                path.move(to: NSMakePoint(x+d,y))
+                path.line(to: NSMakePoint(x,y))
+                path.line(to: NSMakePoint(x,y-d))
+            }
+            path.lineWidth = 4
+            NSColor.white.setStroke()
+            path.stroke()
+            path.lineWidth = 2
+            NSColor.black.setStroke()
+            path.stroke()
+            return true
         }
+        return NSCursor(image: image, hotSpot: NSMakePoint(12,12))
+    }()
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let old = tracking { removeTrackingArea(old) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect,
+            .mouseEnteredAndExited, .mouseMoved, .cursorUpdate], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) { diagonal.set() }
+    override func mouseMoved(with event: NSEvent) { diagonal.set() }
+    override func cursorUpdate(with event: NSEvent) { diagonal.set() }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) {
+        start = NSEvent.mouseLocation
+        initial = window?.frame.size ?? .zero
+        if event.clickCount == 2 { changed?(NSMakeSize(294,144)) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        diagonal.set()
+        let now = NSEvent.mouseLocation
+        changed?(NSMakeSize(initial.width + round(now.x-start.x), initial.height + round(start.y-now.y)))
+    }
+    override func mouseUp(with event: NSEvent) {
+        if !bounds.contains(convert(event.locationInWindow, from: nil)) { NSCursor.arrow.set() }
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.45).setStroke()
-        for d: CGFloat in [12,16] {
+        NSColor.labelColor.withAlphaComponent(0.8).setStroke()
+        for length: CGFloat in [5,10,15] {
             let path = NSBezierPath()
-            path.move(to: NSPoint(x: bounds.width-d, y: 4))
-            path.line(to: NSPoint(x: bounds.width-4, y: d))
+            path.lineWidth = 1.6
+            path.move(to: NSMakePoint(20-length,5))
+            path.line(to: NSMakePoint(20,5+length))
             path.stroke()
         }
     }
-    override func mouseDown(with event: NSEvent) {
-        guard let win = window else { return }
-        original = win.frame
-        start = NSEvent.mouseLocation
-        edges = sides(convert(event.locationInWindow, from: nil))
-        if event.clickCount == 2 { edges = 0; changed?(original, true) }
-    }
-    override func mouseDragged(with event: NSEvent) {
-        guard edges != 0 else { return }
-        let now = NSEvent.mouseLocation
-        let dx = round(now.x-start.x), dy = round(now.y-start.y)
-        let x = edges & 1 != 0 ? min(original.minX+dx, original.maxX-294) : original.minX
-        let y = edges & 4 != 0 ? min(original.minY+dy, original.maxY-144) : original.minY
-        let right = edges & 2 != 0 ? max(original.maxX+dx, original.minX+294) : original.maxX
-        let top = edges & 8 != 0 ? max(original.maxY+dy, original.minY+144) : original.maxY
-        changed?(NSMakeRect(x,y,right-x,top-y), false)
-    }
 }
 
-final class Note: NSObject, NSApplicationDelegate {
+final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     var provider: Provider?
     var selecting: EventHotKeyRef?
@@ -106,13 +117,13 @@ final class Note: NSObject, NSApplicationDelegate {
 
     // A separate non-activating panel keeps keyboard focus in the chat.
     private let quick = NSPanel(contentRect: NSMakeRect(0, 0, 294, 144),
-        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    private let rim = ResizeRim(frame: .zero)
+        styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+    private let grip = ResizeGrip(frame: NSMakeRect(265,5,26,26))
     private var preferred = NSMakeSize(294,144)
     private var available = NSRect.zero
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
-    private let levelTrack = NSView(frame: NSMakeRect(114, 8, 171, 28))
+    private let levelTrack = NSView(frame: NSMakeRect(111, 8, 152, 28))
     private let web = NSButton()
     private let selector = NSPopUpButton(frame: NSMakeRect(9, 109, 158, 32), pullsDown: false)
     private var detected: Field = .auto
@@ -184,6 +195,9 @@ final class Note: NSObject, NSApplicationDelegate {
     private var selectionTop: CGFloat = 0
 
     private func prepareQuick() {
+        quick.minSize = NSMakeSize(294,144)
+        quick.acceptsMouseMovedEvents = true
+        quick.delegate = self
         quick.isOpaque = false
         quick.backgroundColor = .clear
         quick.hasShadow = true
@@ -243,8 +257,8 @@ final class Note: NSObject, NSApplicationDelegate {
                 b.isBordered = false
                 b.wantsLayer = true
                 b.layer?.cornerRadius = 7
-                let x = [0,11,116][row] + index * [0,47,56][row]
-                b.frame = NSMakeRect(CGFloat(x), 10, CGFloat([0,46,55][row]), 24)
+                let x = [0,11,113][row] + index * [0,47,50][row]
+                b.frame = NSMakeRect(CGFloat(x), 10, CGFloat([0,46,49][row]), 24)
                 choices.append(b)
                 quick.contentView?.addSubview(b)
             }
@@ -263,16 +277,18 @@ final class Note: NSObject, NSApplicationDelegate {
         close.setAccessibilityLabel("关闭")
         close.toolTip = "关闭"
         quick.contentView?.addSubview(close)
-        card.addSubview(rim)
-        rim.changed = { [weak self] proposed, reset in
+        card.addSubview(grip)
+        grip.toolTip = "拖动调整大小，双击恢复"
+        grip.changed = { [weak self] requested in
             guard let self = self, self.quick.isVisible else { return }
-            let rect = reset ? NSMakeRect(proposed.minX, proposed.maxY-144, 294, 144)
-                             : proposed.intersection(self.available)
-            guard rect.width >= 294, rect.height >= 144 else { return }
-            self.preferred = rect.size
-            self.quick.setFrame(rect, display: false)
+            let old = self.quick.frame
+            let w = min(self.available.width, max(294, requested.width))
+            let h = min(self.available.height, max(144, requested.height))
+            let x = min(old.minX, self.available.maxX-w)
+            let y = max(self.available.minY, old.maxY-h)
+            self.preferred = NSMakeSize(w,h)
+            self.quick.setFrame(NSMakeRect(x,y,w,h), display: true)
             self.layoutPopup()
-            self.quick.displayIfNeeded()
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(switched(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -302,15 +318,30 @@ final class Note: NSObject, NSApplicationDelegate {
 
     private func dismissQuick() { closeResult() }
 
+    func windowDidResize(_ notification: Notification) {
+        guard quick.isVisible else { return }
+        layoutPopup()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard quick.isVisible, !available.isEmpty else { return }
+        var f = quick.frame
+        f.origin.x = max(available.minX, min(f.minX, available.maxX-f.width))
+        f.origin.y = max(available.minY, min(f.minY, available.maxY-f.height))
+        preferred = f.size
+        quick.setFrame(f, display: true)
+        layoutPopup()
+    }
+
     private func layoutPopup() {
         let w = quick.frame.width, h = quick.frame.height
         let dx = w-294, dy = h-144
         selector.frame.origin.y = h-35
         close.frame.origin = NSPoint(x:w-38, y:h-35)
         web.frame.origin = NSPoint(x:w-125, y:h-34)
-        levelTrack.frame.origin.x = 114+dx
+        levelTrack.frame.origin.x = 111+dx
         for b in choices where b.tag >= 20 {
-            b.frame.origin.x = 116 + dx + CGFloat(b.tag-20)*56
+            b.frame.origin.x = 113 + dx + CGFloat(b.tag-20)*50
         }
         translate.frame.origin = NSPoint(x:w-76, y:56+floor(dy/2))
         spinner.frame.origin = NSPoint(x:floor(w/2)-9, y:floor(h/2)-9)
@@ -323,9 +354,7 @@ final class Note: NSObject, NSApplicationDelegate {
             preview.textContainerInset = NSMakeSize(2, max(3, floor((scroll.contentSize.height - height)/2)))
             preview.setFrameSize(NSMakeSize(scroll.contentSize.width, max(scroll.contentSize.height, height + 6)))
         }
-        rim.frame = card.bounds
-        rim.needsDisplay = true
-        quick.invalidateCursorRects(for: rim)
+        grip.frame.origin = NSMakePoint(w-29,5)
     }
 
     private func pop(_ title: String, _ body: String, button: String = "", links: [URL] = []) {
@@ -356,6 +385,7 @@ final class Note: NSObject, NSApplicationDelegate {
         guard !area.isNull, size.width >= 294, size.height >= 144 else {
             dismissQuick(); return
         }
+        quick.maxSize = area.size
         let below = anchor.y - size.height - 10
         let y = below >= area.minY ? below : selectionTop + 10
         if !quick.isVisible {
