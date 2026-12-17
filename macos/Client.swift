@@ -32,6 +32,18 @@ enum Background: String, CaseIterable {
     }
 }
 
+// Keep the exact visual position independent of the two model settings.
+struct ReadingPosition {
+    private(set) var fraction = 0.0
+
+    mutating func release(at position: Double) -> Background? {
+        let before = Background.at(fraction)
+        fraction = min(1, max(0, position))
+        let after = Background.at(fraction)
+        return before == after ? nil : after
+    }
+}
+
 enum Field: String, CaseIterable {
     case auto = "自动", science = "理科", business = "商科", design = "设计", anime = "二次元"
     var guide: String {

@@ -4,7 +4,7 @@
 
 在 Mac 微信选中词或句子，按 ⇧⌘K。用日常中文读懂对方想表达什么。
 
-## V3.1
+## V3.2
 
 在项目目录运行 `bash run.sh`，填写兼容 Chat Completions 的 API 地址和 Key。[微信试点指南](docs/macOS.md) 介绍权限、隐私、费用和测试方法。
 

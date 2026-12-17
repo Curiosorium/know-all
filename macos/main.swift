@@ -5,11 +5,12 @@ import ApplicationServices
 // The knob follows the pointer. Only releasing it commits a level change.
 final class ReadingSlider: NSView {
     var changed: ((Background) -> Void)?
-    var level: Background = .beginner { didSet { needsDisplay = true } }
+    private var committed = ReadingPosition()
     var ink = NSColor.labelColor
     var accent = NSColor.controlAccentColor
     private var drag: CGFloat?
-    private var halfRail: CGFloat { max(1, bounds.midX - 53) }
+    private var grabOffset: CGFloat = 0
+    private var halfRail: CGFloat { max(1, bounds.midX - 47) }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() {
@@ -17,9 +18,12 @@ final class ReadingSlider: NSView {
     }
     private func position(_ event: NSEvent) -> CGFloat {
         let x = convert(event.locationInWindow, from: nil).x
-        return min(1, max(0, 0.5 + (x - bounds.midX) / (2 * halfRail)))
+        return min(1, max(0, 0.5 + (x - grabOffset - bounds.midX) / (2 * halfRail)))
     }
     override func mouseDown(with event: NSEvent) {
+        let pointer = convert(event.locationInWindow, from: nil).x
+        let thumb = bounds.midX + (2 * CGFloat(committed.fraction) - 1) * halfRail
+        grabOffset = abs(pointer - thumb) <= 6 ? pointer - thumb : 0
         drag = position(event)
         needsDisplay = true
     }
@@ -30,17 +34,17 @@ final class ReadingSlider: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         guard drag != nil else { return }
-        let next = Background.at(Double(position(event)))
+        let next = committed.release(at: Double(position(event)))
         cancelDrag()
-        if next != level { changed?(next) }
+        if let next = next { changed?(next) }
     }
     func cancelDrag() {
         drag = nil
+        grabOffset = 0
         needsDisplay = true
     }
     override func draw(_ dirtyRect: NSRect) {
-        let progress: CGFloat = drag ?? (level == .beginner ? 0 : 1)
-        let active = Background.at(Double(progress))
+        let progress = drag ?? CGFloat(committed.fraction)
         let y = bounds.midY
         let left = bounds.midX - halfRail
         let x = left + 2 * halfRail * progress
@@ -54,12 +58,11 @@ final class ReadingSlider: NSView {
         NSColor.white.setFill()
         NSBezierPath(ovalIn: NSRect(x: x-2.5, y: y-2.5, width: 5, height: 5)).fill()
         for option in Background.allCases {
-            let chosen = active == option
             let label = NSAttributedString(string: option.rawValue, attributes: [
-                .font: NSFont.systemFont(ofSize: 11, weight: chosen ? .bold : .regular),
-                .foregroundColor: ink.withAlphaComponent(chosen ? 1 : 0.72)])
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: ink.withAlphaComponent(0.87)])
             let size = label.size()
-            let center = option == .beginner ? CGFloat(24) : bounds.width - 24
+            let center = option == .beginner ? CGFloat(21) : bounds.width - 21
             label.draw(at: NSPoint(x: center-size.width/2, y: y-size.height/2))
         }
     }
@@ -738,7 +741,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         }
         levelTrack.ink = palette[3]
         levelTrack.accent = palette[2]
-        levelTrack.level = level
+        levelTrack.needsDisplay = true
         levelTrack.setAccessibilityValue(level.rawValue)
         web.title = online ? "返回普通" : "联网搜索"
         web.toolTip = online ? "查看普通解释" : "联网核实后结合上下文解释，可能额外计费"
