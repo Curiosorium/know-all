@@ -61,4 +61,16 @@ for current in Field.allCases {
         precondition(next.resolving(previous: current) == next)
     }
 }
+var gate = ScrollGate()
+let stale = gate.ticket(1)!
+for i in 0..<100 {
+    let now = 2 + Double(i) * 0.1
+    gate.record(now)
+    precondition(gate.ticket(now + 0.24) == nil)
+}
+precondition(gate.revision != stale)
+precondition(gate.ticket(12.2) == 100)
+gate.record(12.21)
+precondition(gate.ticket(12.22) == nil)
+precondition(gate.ticket(12.51) == 101)
 print("Mac client checks passed")

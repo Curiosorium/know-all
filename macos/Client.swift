@@ -172,3 +172,18 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+
+// Reject captures started before any wheel event, including trackpad momentum.
+struct ScrollGate {
+    private(set) var revision = 0
+    private var resumeAt: TimeInterval = 0
+
+    mutating func record(_ now: TimeInterval) {
+        revision += 1
+        resumeAt = now + 0.28
+    }
+
+    func ticket(_ now: TimeInterval) -> Int? {
+        now >= resumeAt ? revision : nil
+    }
+}

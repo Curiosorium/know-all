@@ -568,6 +568,16 @@ app.run()
 final class ChatTint {
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let view = NSImageView()
+    private let surface = NSView()
+    private var monitor: Any?
+    private var motion = ScrollGate()
+    private var painted: Field?
+    private func scrolling() {
+        guard panel.frame.contains(NSEvent.mouseLocation) else { return }
+        motion.record(ProcessInfo.processInfo.systemUptime)
+        // Keep the background visible. Never drag old bubble shapes over moving text.
+        view.alphaValue = 0
+    }
     private var epoch = 0
     private var current: Field?
     private var cancelWorker: (() -> Void)?
@@ -580,7 +590,13 @@ final class ChatTint {
         panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = view
+        let root = NSView(frame: .zero)
+        root.wantsLayer = true
+        view.wantsLayer = true
+        surface.wantsLayer = true
+        root.addSubview(surface)
+        root.addSubview(view)
+        panel.contentView = root
         view.imageScaling = .scaleAxesIndependently
     }
 
@@ -589,8 +605,14 @@ final class ChatTint {
         cancelWorker?()
         cancelWorker = nil
         current = nil
+        if let token = monitor { NSEvent.removeMonitor(token) }
+        monitor = nil
+        motion = ScrollGate()
+        painted = nil
         panel.orderOut(nil)
+        surface.layer?.backgroundColor = nil
         view.image = nil
+        view.alphaValue = 1
     }
 
     func show(window: CGWindowID, frame: CGRect, field: Field) {
@@ -602,6 +624,10 @@ final class ChatTint {
         current = field
         let id = epoch
         panel.setFrame(frame, display: false)
+        view.frame = CGRect(origin: .zero, size: frame.size)
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] _ in
+            self?.scrolling()
+        }
         panel.orderFrontRegardless()
         let worker = Task { @MainActor [weak self] in
             do {
@@ -617,17 +643,34 @@ final class ChatTint {
                 var layout: (Int, Int)?
                 var failures = 0
                 while !Task.isCancelled && self?.epoch == id {
+                    guard let stamp = self?.motion.ticket(ProcessInfo.processInfo.systemUptime) else {
+                        try await Task.sleep(nanoseconds: 30_000_000)
+                        continue
+                    }
                     do {
                         let shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                         guard self?.epoch == id, let active = self?.current else { return }
+                        guard self?.motion.revision == stamp else { continue }
                         let fixed = layout
                         let result = await Task.detached(priority: .userInitiated) {
                             ChatTint.makeMask(shot, active, fixed)
                         }.value
                         guard self?.epoch == id else { return }
-                        if let (image, geometry) = result, self?.current == active {
+                        guard let owner = self, owner.motion.revision == stamp,
+                              owner.current == active else { continue }
+                        if let (image, geometry) = result {
+                            if owner.painted != active {
+                                let left = CGFloat(geometry.1)
+                                owner.surface.frame = NSMakeRect(left, 0, frame.width-left, frame.height)
+                                let rgb = ChatTint.palette(active)[0]
+                                owner.surface.layer?.backgroundColor = NSColor(srgbRed: CGFloat(rgb >> 16)/255,
+                                    green: CGFloat((rgb >> 8) & 255)/255, blue: CGFloat(rgb & 255)/255,
+                                    alpha: geometry.0 < 128 ? 0.16 : 0.20).cgColor
+                                owner.painted = active
+                            }
                             layout = geometry
                             self?.view.image = NSImage(cgImage: image, size: frame.size)
+                            owner.view.alphaValue = 1
                             failures = 0
                         } else { failures += 1 }
                     } catch {
@@ -644,6 +687,18 @@ final class ChatTint {
     }
 
  
+    private static func palette(_ field: Field) -> [Int] {
+        let colors: [Int]
+        switch field {
+        case .science: colors = [0x62BCFF,0x28AEEF,0x367CFF]
+        case .business: colors = [0xFFCC56,0xFFAC22,0xFF7733]
+        case .design: colors = [0x92EB97,0xB9E947,0x23D5AD]
+        case .anime: colors = [0x7043DF,0xFF5095,0x24D9FA]
+        case .auto: colors = [0xB4ACFF,0xAA9BFF,0x62BCFF]
+        }
+        return colors
+    }
+
     static func makeMask(_ image: CGImage, _ field: Field, _ fixed: (Int, Int)?) -> (CGImage, (Int, Int))? {
         let w = image.width, h = image.height
         guard w >= 300, h >= 200, let cs = CGColorSpace(name: CGColorSpace.sRGB),
@@ -681,14 +736,7 @@ final class ChatTint {
             }
         }
         let dark = base < 128
-        let colors: [Int]
-        switch field {
-        case .science: colors = [0x62BCFF,0x28AEEF,0x367CFF]
-        case .business: colors = [0xFFCC56,0xFFAC22,0xFF7733]
-        case .design: colors = [0x92EB97,0xB9E947,0x23D5AD]
-        case .anime: colors = [0x7043DF,0xFF5095,0x24D9FA]
-        case .auto: colors = [0xB4ACFF,0xAA9BFF,0x62BCFF]
-        }
+        let colors = palette(field)
         let pixels: [UInt32] = colors.enumerated().map { index, rgb in
             let a = index == 0 ? (dark ? 42 : 51) : (index == 1 ? (dark ? 68 : 108) : 165)
             let r = (rgb >> 16) * a / 255
@@ -705,8 +753,7 @@ final class ChatTint {
                     if g > 105 && g-r > 34 && g-b > 30 && x > left+(w-left)/5 {
                         fill = pixels[2]
                     } else if max(r,g,b)-min(r,g,b) <= 8 {
-                        if abs(r-base) <= 3 { fill = pixels[0] }
-                        else if (dark && r > base+3 && r < 100) || (!dark && r > base+3 && r >= 248) {
+                        if (dark && r > base+3 && r < 100) || (!dark && r > base+3 && r >= 248) {
                             fill = pixels[1]
                         }
                     }
