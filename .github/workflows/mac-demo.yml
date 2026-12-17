@@ -13,7 +13,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p build
-          python3 macos/build_samples.py
-          xcrun swiftc -swift-version 5 macos/main.swift macos/Client.swift build/Samples.swift -o build/KnowAll
-          xcrun swiftc -swift-version 5 tests/mac/main.swift macos/Client.swift build/Samples.swift -o build/check
+          xcrun swiftc -swift-version 5 macos/main.swift macos/Client.swift -o build/KnowAll
+          xcrun swiftc -swift-version 5 tests/mac/main.swift macos/Client.swift -o build/check
           build/check

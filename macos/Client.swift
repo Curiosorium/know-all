@@ -74,14 +74,3 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-func offline(_ context: String, _ word: String, _ single: Bool, _ basic: Bool) -> String {
-    let sentence = context.trimmingCharacters(in: CharacterSet(charactersIn: "。！？"))
-    for row in offlineRows where sentence == row[0] {
-        if !single { return row[basic ? 4 : 5] }
-        if row[1] == "出血" && word == "送印" {
-            return basic ? "把改好的文件交给印厂印刷。" : "将印刷文件提交印厂生产。"
-        }
-        if word.lowercased() == row[1].lowercased() { return row[basic ? 2 : 3] }
-    }
-    return "离线仅支持菜单示例。请选指定词，或点「API 设置」使用真实消息。"
-}
