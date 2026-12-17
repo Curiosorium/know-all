@@ -22,4 +22,16 @@ for plain in [false, true] {
     precondition(messages.last?["role"] == "user")
     precondition(messages.last?["content"]?.hasSuffix(original) == true)
 }
+precondition(TranslationMode.infer("陷印") == .term)
+precondition(TranslationMode.infer("token") == .term)
+precondition(TranslationMode.infer("M/M/c") == .term)
+precondition(TranslationMode.infer("今天还要修改，明天送印。") == .sentence)
+for plain in [true, false] {
+    let query = try api.request("陷印", mode: .term, plain: plain)
+    let body = try JSONSerialization.jsonObject(with: query.httpBody!) as! [String:Any]
+    let messages = body["messages"] as! [[String:String]]
+    let input = messages.last!["content"]!
+    precondition(input.hasSuffix("直接解释这个词或短语：\n陷印"))
+    precondition(!input.contains("改写"))
+}
 print("Mac client checks passed")

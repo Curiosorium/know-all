@@ -57,6 +57,8 @@ final class Note: NSObject, NSApplicationDelegate {
     private var generation = 0
     private var task: URLSessionDataTask?
     private var pending = ""
+    private var mode: TranslationMode = .term
+    private let switchMode = NSButton()
     private var plainRetry = false
     private var anchor = NSPoint.zero
     private var chatPID: pid_t = 0
@@ -109,7 +111,8 @@ final class Note: NSObject, NSApplicationDelegate {
     private var selectionTop: CGFloat = 0
 
     private func prepareQuick() {
-        quick.title = "KNOW-ALL"
+        quick.titleVisibility = .hidden
+        quick.titlebarAppearsTransparent = true
         quick.isReleasedWhenClosed = false
         quick.hidesOnDeactivate = false
         quick.level = .floating
@@ -125,11 +128,16 @@ final class Note: NSObject, NSApplicationDelegate {
         preview.font = .systemFont(ofSize: 16)
         scroll.documentView = preview
         quick.contentView?.addSubview(scroll)
-        translate.frame = NSMakeRect(9, 9, 181, 32)
+        translate.frame = NSMakeRect(9, 9, 116, 32)
         translate.bezelStyle = .rounded
         translate.target = self
         translate.action = #selector(sendQuick)
         quick.contentView?.addSubview(translate)
+        switchMode.frame = NSMakeRect(126, 9, 123, 32)
+        switchMode.bezelStyle = .rounded
+        switchMode.target = self
+        switchMode.action = #selector(toggleMode)
+        quick.contentView?.addSubview(switchMode)
         let close = NSButton(title: "关闭", target: self, action: #selector(dismissQuick))
         close.frame = NSMakeRect(254, 9, 96, 32)
         quick.contentView?.addSubview(close)
@@ -158,7 +166,8 @@ final class Note: NSObject, NSApplicationDelegate {
     }
 
     private func pop(_ title: String, _ body: String, button: String = "") {
-        quick.title = "KNOW-ALL · " + title
+        switchMode.isHidden = true
+        quick.title = ""
         preview.string = body
         preview.scrollToBeginningOfDocument(nil)
         translate.title = button
@@ -267,22 +276,34 @@ final class Note: NSObject, NSApplicationDelegate {
             pop("请重新选句", "选区为空或超出 4000 字。")
             return
         }
+        mode = TranslationMode.infer(pending)
         if verified {
             sendQuick()
         } else {
-            let host = provider?.endpoint.host ?? ""
-            pop(verified ? "选区 → " + host : "核对复制内容 → " + host, pending, button: "发送并翻译")
+            pop("", pending, button: mode == .term ? "发送并查词" : "发送并改写")
         }
     }
+
+    private func offerSwitch() {
+        switchMode.title = mode == .term ? "改写整句" : "查词义"
+        switchMode.isHidden = false
+    }
+
+    @objc private func toggleMode() {
+        mode = mode == .term ? .sentence : .term
+        plainRetry = false
+        sendQuick()
+    }
+
 
     @objc private func sendQuick() {
         guard matchesChat(), let api = provider, !pending.isEmpty else { return }
         generation += 1
         let id = generation
-        guard let call = try? api.request(pending, plain: plainRetry) else {
+        guard let call = try? api.request(pending, mode: mode, plain: plainRetry) else {
             pop("请求失败", "未读到有效文字，请重新选句。"); return
         }
-        pop("中译中", "正在改写…\n\n原句  " + pending)
+        pop("", "…")
         task = session.dataTask(with: call) { bytes, response, error in
             DispatchQueue.main.async {
                 guard id == self.generation, self.inChat else { return }
@@ -290,10 +311,12 @@ final class Note: NSObject, NSApplicationDelegate {
                 let message = error == nil ? Provider.display(bytes, status: status) : "请求超时或连接失败。"
                 if Provider.asksForSource(message) && message != self.pending {
                     self.plainRetry = true
-                    self.pop("未收到译文", "服务要求补充原句。请核对下方文字。若正确，可点兼容重试；若不对，请回微信重新选句。\n\n原句  " + self.pending, button: "兼容重试")
+                    self.pop("", "未取得有效结果。", button: "兼容重试")
                 } else {
-                    self.pop("中译中", message + "\n\n原句  " + self.pending, button: "重新翻译")
+                    self.pop("", message, button: "重试")
                 }
+                self.offerSwitch()
+                self.preview.scrollToBeginningOfDocument(nil)
             }
         }
         task?.resume()
