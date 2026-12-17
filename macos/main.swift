@@ -2,6 +2,69 @@ import AppKit
 import Carbon
 import ApplicationServices
 
+// The knob follows the pointer. Only releasing it commits a level change.
+final class ReadingSlider: NSView {
+    var changed: ((Background) -> Void)?
+    var level: Background = .beginner { didSet { needsDisplay = true } }
+    var ink = NSColor.labelColor
+    var accent = NSColor.controlAccentColor
+    private var drag: CGFloat?
+    private var halfRail: CGFloat { max(1, bounds.midX - 53) }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+    private func position(_ event: NSEvent) -> CGFloat {
+        let x = convert(event.locationInWindow, from: nil).x
+        return min(1, max(0, 0.5 + (x - bounds.midX) / (2 * halfRail)))
+    }
+    override func mouseDown(with event: NSEvent) {
+        drag = position(event)
+        needsDisplay = true
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard drag != nil else { return }
+        drag = position(event)
+        needsDisplay = true
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard drag != nil else { return }
+        let next = Background.at(Double(position(event)))
+        cancelDrag()
+        if next != level { changed?(next) }
+    }
+    func cancelDrag() {
+        drag = nil
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let progress: CGFloat = drag ?? (level == .beginner ? 0 : 1)
+        let active = Background.at(Double(progress))
+        let y = bounds.midY
+        let left = bounds.midX - halfRail
+        let x = left + 2 * halfRail * progress
+        let track = NSRect(x: left, y: y - 2, width: 2 * halfRail, height: 4)
+        ink.withAlphaComponent(0.22).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        accent.setFill()
+        NSBezierPath(roundedRect: NSRect(x: left, y: y-2, width: x-left, height: 4),
+                     xRadius: 2, yRadius: 2).fill()
+        NSBezierPath(ovalIn: NSRect(x: x-6, y: y-6, width: 12, height: 12)).fill()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: NSRect(x: x-2.5, y: y-2.5, width: 5, height: 5)).fill()
+        for option in Background.allCases {
+            let chosen = active == option
+            let label = NSAttributedString(string: option.rawValue, attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: chosen ? .bold : .regular),
+                .foregroundColor: ink.withAlphaComponent(chosen ? 1 : 0.72)])
+            let size = label.size()
+            let center = option == .beginner ? CGFloat(24) : bounds.width - 24
+            label.draw(at: NSPoint(x: center-size.width/2, y: y-size.height/2))
+        }
+    }
+}
+
 // A visible, independent drag target inside the panel, even when WeChat owns focus.
 final class ResizeGrip: NSView {
     var changed: ((NSSize) -> Void)?
@@ -127,7 +190,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private var available = NSRect.zero
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
-    private let levelTrack = NSView(frame: NSMakeRect(111, 8, 152, 28))
+    private let levelTrack = ReadingSlider(frame: NSMakeRect(111, 8, 152, 28))
     private let sources = NSButton()
     private var sourceURLs = [URL]()
     private let web = NSButton()
@@ -151,6 +214,11 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private var field: Field = .auto
     private var level: Background = .beginner
     private var choices = [NSButton]()
+    private var answers = SelectionAnswers()
+    private var online = false
+    private var answerKey: AnswerKey {
+        AnswerKey(field: field, mode: mode, level: level, online: online)
+    }
     private let scroll = NSScrollView(frame: NSMakeRect(9, 40, 276, 66))
     private var plainRetry = false
     private var anchor = NSPoint.zero
@@ -266,19 +334,23 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         sources.target = self
         sources.action = #selector(showSources)
         card.addSubview(sources)
-        let rows: [[String]] = [[], ["词义","整句"], Background.allCases.map { $0.rawValue }]
-        for (row, labels) in rows.enumerated() {
-            for (index, label) in labels.enumerated() {
-                let b = NSButton(title: label, target: self, action: #selector(choose(_:)))
-                b.tag = row * 10 + index
-                b.isBordered = false
-                b.wantsLayer = true
-                b.layer?.cornerRadius = 7
-                let x = [0,11,113][row] + index * [0,47,50][row]
-                b.frame = NSMakeRect(CGFloat(x), 10, CGFloat([0,46,49][row]), 24)
-                choices.append(b)
-                quick.contentView?.addSubview(b)
-            }
+        levelTrack.setAccessibilityElement(true)
+        levelTrack.setAccessibilityRole(.slider)
+        levelTrack.setAccessibilityLabel("知识背景")
+        levelTrack.changed = { [weak self] next in
+            guard let self = self, self.level != next, !self.pending.isEmpty else { return }
+            self.level = next
+            self.refreshChoice()
+        }
+        for (index, label) in ["词义","整句"].enumerated() {
+            let b = NSButton(title: label, target: self, action: #selector(choose(_:)))
+            b.tag = 10 + index
+            b.isBordered = false
+            b.wantsLayer = true
+            b.layer?.cornerRadius = 7
+            b.frame = NSMakeRect(CGFloat(11 + index * 47), 10, 46, 24)
+            choices.append(b)
+            card.addSubview(b)
         }
         translate.frame = NSMakeRect(218, 56, 69, 32)
         translate.bezelStyle = .rounded
@@ -324,6 +396,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         task?.cancel()
         task = nil
         pending = ""
+        answers = SelectionAnswers()
+        online = false
+        levelTrack.cancelDrag()
         reading = nil
         definitions.removeAll()
         preview.string = ""
@@ -355,15 +430,13 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
 
     private func layoutPopup() {
         let w = quick.frame.width, h = quick.frame.height
-        let dx = w-294, dy = h-144
+        let dy = h-144
         selector.frame.origin.y = h-35
         close.frame.origin = NSPoint(x:w-38, y:h-35)
         sources.frame = NSMakeRect(w-190,h-34,62,30)
         web.frame.origin = NSPoint(x:w-125, y:h-34)
-        levelTrack.frame.origin.x = 111+dx
-        for b in choices where b.tag >= 20 {
-            b.frame.origin.x = 113 + dx + CGFloat(b.tag-20)*50
-        }
+        levelTrack.frame.size.width = w - 142
+        levelTrack.needsDisplay = true
         translate.frame.origin = NSPoint(x:w-76, y:56+floor(dy/2))
         spinner.frame.origin = NSPoint(x:floor(w/2)-9, y:floor(h/2)-9)
         scroll.frame = NSMakeRect(9,40,w-(translate.isHidden ? 18 : 88),h-78)
@@ -601,13 +674,15 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     @objc private func choose(_ button: NSButton) {
-        if activeTags.contains(button.tag) { return }
-        let n = button.tag % 10
-        switch button.tag / 10 {
-        case 1: mode = n == 0 ? .term : .sentence
-        default: level = Background.allCases[n]
-        }
+        let next: TranslationMode = button.tag == 10 ? .term : .sentence
+        guard next != mode else { return }
+        mode = next
         refreshChoice()
+    }
+
+    private func show(_ saved: SavedAnswer) {
+        detected = saved.detected
+        pop("", saved.explanation.text, links: saved.links, notes: saved.explanation.notes)
     }
 
     private func refreshChoice() {
@@ -615,16 +690,16 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         generation += 1
         let ticket = generation
         task?.cancel()
+        task = nil
+        if let saved = answers[answerKey] {
+            show(saved)
+            return
+        }
         pop("", "")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self = self, self.generation == ticket else { return }
             self.sendQuick()
         }
-    }
-
-    private var activeTags: [Int] {
-        [Field.allCases.firstIndex(of: field)!, mode == .term ? 10 : 11,
-                      20 + Background.allCases.firstIndex(of: level)!]
     }
 
     private func syncDomain() {
@@ -661,21 +736,26 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
             track.isHidden = controlsHidden
             track.layer?.backgroundColor = palette[3].withAlphaComponent(0.07).cgColor
         }
+        levelTrack.ink = palette[3]
+        levelTrack.accent = palette[2]
+        levelTrack.level = level
+        levelTrack.setAccessibilityValue(level.rawValue)
+        web.title = online ? "返回普通" : "联网搜索"
+        web.toolTip = online ? "查看普通解释" : "联网核实后结合上下文解释，可能额外计费"
         selector.isHidden = controlsHidden
         web.isHidden = controlsHidden
         syncDomain()
         preview.textColor = palette[3]
         preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
         for b in choices {
-            let on = activeTags.contains(b.tag)
+            let on = b.tag == (mode == .term ? 10 : 11)
             b.isHidden = controlsHidden
-            let tab = b.tag < 10
             b.setAccessibilityValue(on ? "已选" : "未选")
-            b.layer?.backgroundColor = (on && !tab ? palette[1] : NSColor.clear).cgColor
-            let ink = tab && on ? palette[2] : palette[3]
+            b.layer?.backgroundColor = (on ? palette[1] : NSColor.clear).cgColor
+            let ink = palette[3]
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
                 .foregroundColor: ink.withAlphaComponent(on ? 1 : 0.78),
-                .font: NSFont.systemFont(ofSize: tab ? 14 : 12, weight: on ? .bold : .regular)])
+                .font: NSFont.systemFont(ofSize: 12, weight: on ? .bold : .regular)])
         }
         return palette[3]
     }
@@ -695,13 +775,17 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     @objc private func lookupWeb() {
+        online.toggle()
+        refreshChoice()
+    }
+
+    private func search() {
         guard matchesChat(), let api = provider, !pending.isEmpty,
               let request = try? api.webRequest(pending, field: theme, level: level, mode: mode) else { return }
         generation += 1
         let ticket = generation
         task?.cancel()
         pop("", "")
-        web.isEnabled = false
         task = session.dataTask(with: request) { data, response, error in
             DispatchQueue.main.async {
                 guard self.generation == ticket, self.matchesChat() else { return }
@@ -718,7 +802,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 case 401, 403, 429: reason = Provider.display(data, status: code)
                 default: reason = "联网搜索失败，请稍后重试。"
                 }
-                self.pop("", reason, button: "翻译")
+                self.pop("", reason, button: "重试")
             }
         }
         task?.resume()
@@ -729,7 +813,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
             pop("", "请从菜单栏 KNOW-ALL 打开 API 设置，填写地址和 Key。")
             return
         }
-        explain(evidence: nil)
+        if let saved = answers[answerKey] { show(saved); return }
+        if online { search() } else { explain(evidence: nil) }
     }
 
     private func explain(evidence: WebAnswer?, correction: String = "") {
@@ -737,14 +822,16 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         generation += 1
         task?.cancel()
         let id = generation
+        let key = answerKey
         guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field,
                 level: level, context: context, correction: correction,
-                evidence: evidence?.text ?? "") else {
+                evidence: evidence?.text ?? "",
+                previousLevel: answers[key.otherLevel]?.explanation.text ?? "") else {
             pop("", "未读到有效文字，请重新选句。")
             return
         }
         pop("", "")
-        if evidence != nil { web.isEnabled = false }
+
         task = session.dataTask(with: call) { bytes, response, error in
             DispatchQueue.main.async {
                 guard id == self.generation, self.matchesChat() else { return }
@@ -758,8 +845,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 let answer = Explanation.parse(raw)
                 let issue = answer?.problem(source: self.pending, mode: self.mode, level: self.level)
                 if let value = answer, issue == nil {
-                    if self.field == .auto && value.domain != .auto { self.detected = value.domain }
-                    self.pop("", value.text, links: evidence?.links ?? [], notes: value.notes)
+                    let saved = SavedAnswer(explanation: value, links: evidence?.links ?? [],
+                                            detected: value.domain == .auto ? self.detected : value.domain)
+                    let first = self.answers.remember(saved, for: key)
+                    self.show(first)
                     return
                 }
                 if correction.isEmpty {

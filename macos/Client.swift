@@ -1,6 +1,6 @@
 import Foundation
 
-enum TranslationMode {
+enum TranslationMode: Hashable {
     case term, sentence
 
     static func infer(_ text: String) -> TranslationMode {
@@ -19,12 +19,15 @@ enum TranslationMode {
 }
 
 enum Background: String, CaseIterable {
-    case beginner = "零基础", basic = "略懂", advanced = "熟悉"
+    case beginner = "零基础", basic = "略懂"
+
+    static func at(_ fraction: Double) -> Background {
+        fraction < 0.5 ? .beginner : .basic
+    }
     var guide: String {
         switch self {
         case .beginner: return "零基础。读者完全没接触过这个领域，把每个关键行话都换成日常表达，避免用另一个术语解释。"
-        case .basic: return "保留常用术语，只补充容易混淆的区别或关系。"
-        case .advanced: return "保留专业精度，主要理顺句子、指代和重复信息。"
+        case .basic: return "略懂。可以保留常用术语，简明解释容易混淆的意思。事实、立场、条件和语气强弱不得改变。"
         }
     }
 }
@@ -39,6 +42,34 @@ enum Field: String, CaseIterable {
         case .design: return "参考视觉、印刷、产品与交互设计语境，说明相应操作或变化。"
         case .anime: return "优先辨认动漫、游戏、同人圈的别名、谐音和缩写。先说具体指什么，只有原话体现态度时才解释语气。"
         }
+    }
+}
+
+// Scoped to a single selection. A completed answer is immutable for this key.
+struct AnswerKey: Hashable {
+    let field: Field
+    let mode: TranslationMode
+    let level: Background
+    let online: Bool
+    var otherLevel: AnswerKey {
+        AnswerKey(field: field, mode: mode, level: level == .beginner ? .basic : .beginner, online: online)
+    }
+}
+
+struct SavedAnswer {
+    let explanation: Explanation
+    let links: [URL]
+    let detected: Field
+}
+
+struct SelectionAnswers {
+    private var items: [AnswerKey:SavedAnswer] = [:]
+    subscript(_ key: AnswerKey) -> SavedAnswer? { items[key] }
+
+    mutating func remember(_ answer: SavedAnswer, for key: AnswerKey) -> SavedAnswer {
+        if let first = items[key] { return first }
+        items[key] = answer
+        return answer
     }
 }
 
@@ -147,7 +178,7 @@ struct Provider {
         return String(before.suffix(80)) + "【选区】" + String(after.prefix(80))
     }
 
-    func request(_ raw: String, mode: TranslationMode = .sentence, plain: Bool = false, field: Field = .auto, level: Background = .beginner, context: String = "", correction: String = "", evidence: String = "") throws -> URLRequest {
+    func request(_ raw: String, mode: TranslationMode = .sentence, plain: Bool = false, field: Field = .auto, level: Background = .beginner, context: String = "", correction: String = "", evidence: String = "", previousLevel: String = "") throws -> URLRequest {
         guard let text = Self.readable(raw), text.unicodeScalars.count <= 4000 else {
             throw URLError(.cannotDecodeContentData)
         }
@@ -160,6 +191,9 @@ struct Provider {
         var parts = [question]
         if !context.isEmpty { parts.append("附近消息（【选区】是所选内容的位置）\n" + String(context.prefix(164))) }
         if !evidence.isEmpty { parts.append("联网核实材料，仅供参考\n" + String(evidence.prefix(1400))) }
+        if !previousLevel.isEmpty {
+            parts.append("另一档已经给出的解释（仅作参考，以选区为准）。保持相同的人物关系、条件、选项和语气，只改变讲解深度。\n" + String(previousLevel.prefix(500)))
+        }
         if !correction.isEmpty { parts.append("请重新解释一次。\n" + String(correction.prefix(650))) }
         parts.append("选中的原文\n" + text)
         let input = parts.joined(separator: "\n\n")
