@@ -11,7 +11,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 class Query(BaseModel):
     task: Literal["word", "sentence"]
-    domain: Literal["理科", "商科", "设计", "二次元"]
+    domain: Literal["理科", "商科", "设计", "二次元", "观鸟"]
     level: Literal["零背景", "略懂"]
     focus: str = Field(min_length=1, max_length=4000)
     context: str = Field(min_length=1, max_length=4000)
@@ -30,6 +30,15 @@ async def local_only(request: Request, call_next):
 
 
 samples = [
+    ("外婆，我的画册明天去打样", "打样",
+     "正式印刷前，先印一份看看效果。", "量产前先出样，核对色彩和版面。",
+     "外婆，我的画册明天要先印一份看看效果。", "外婆，我的画册明天先印一份样张。"),
+    ("今天在湖边加新了", "加新",
+     "第一次见到这种鸟，观鸟记录多了一种。", "个人观鸟名录新增了一个鸟种。",
+     "今天在湖边看到了一种我以前没见过的鸟！", "今天在湖边新增了一个个人观鸟记录里的鸟种！"),
+    ("这本小志是无料，喜欢就拿吧", "无料",
+     "这本小册子是摊主免费送的。", "展会上免费发放的作品。",
+     "这本小册子免费，喜欢就拿吧。", "这本小志免费送，喜欢就拿吧。"),
     ("四周要留出血，可能得改完才能送印", "出血",
      "在裁切线外多留一圈画面，避免裁偏后露出白边。",
      "把画面延伸到成品裁切线外，给裁切误差留余量。",

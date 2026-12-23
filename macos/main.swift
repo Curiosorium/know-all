@@ -7,7 +7,7 @@ struct Answer: Decodable {
 }
 
 final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate {
-    let panel = NSPanel(contentRect: NSMakeRect(0, 0, 416, 400),
+    let panel = NSPanel(contentRect: NSMakeRect(0, 0, 416, 356),
                         styleMask: [.titled, .closable, .utilityWindow],
                         backing: .buffered, defer: false)
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -26,7 +26,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         "四周要留出血，可能得改完才能送印。", "已经排好了，等印厂打样。",
         "目前token不太够用了，可能要等gpt今天的额度重置之后再继续完成工作栈的搭建",
         "这个接口要带token", "这版先别出高保真，明天走查完再收口",
-        "本季毛利率下降了", "我推今天出新周边了"
+        "本季毛利率下降了", "我推今天出新周边了",
+        "外婆，我的画册明天去打样。", "今天在湖边加新了！", "这本小志是无料，喜欢就拿吧。"
     ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -34,6 +35,22 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating
+        panel.isMovableByWindowBackground = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        let backdrop = NSVisualEffectView(frame: panel.contentView!.bounds)
+        backdrop.blendingMode = .behindWindow
+        backdrop.material = .popover
+        backdrop.state = .active
+        panel.contentView = backdrop
+        if let mark = NSImage(contentsOfFile: "macos/mark.svg") {
+            mark.isTemplate = true
+            let logo = NSImageView(frame: NSMakeRect(18, 306, 32, 32))
+            logo.image = mark
+            logo.imageScaling = .scaleProportionallyUpOrDown
+            logo.setAccessibilityLabel("KNOW-ALL")
+            backdrop.addSubview(logo)
+        }
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.title = cloud ? "know-all · 云端预览" : "know-all · 离线示例"
         item.button?.title = "know-all"
@@ -59,25 +76,29 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
             id, GetApplicationEventTarget(), 0, &hotKey) == noErr {
             open.title += "    ⇧⌘J"
         }
-        domain.addItems(withTitles: ["理科", "商科", "设计", "二次元"])
+        domain.addItems(withTitles: ["理科", "商科", "设计", "二次元", "观鸟"])
         reader.addItems(withTitles: ["零背景", "略懂"])
         for (index, control) in [domain, reader].enumerated() {
-            control.frame = NSMakeRect(16 + CGFloat(index) * 130, 354, 120, 30)
+            control.frame = NSMakeRect(64 + CGFloat(index) * 110, 306, 106, 30)
             control.target = self
             control.action = #selector(change(_:))
             panel.contentView?.addSubview(control)
         }
         reader.selectItem(withTitle: defaults.string(forKey: "reader") ?? "零背景")
-        addText(source, y: 218, height: 125)
+        addText(source, y: 204, height: 90)
         source.delegate = self
-        addText(result, y: 16, height: 144)
-        for (index, title) in ["Single word", "Full sentence", "换消息"].enumerated() {
-            let button = NSButton(title: title, target: self, action: #selector(act(_:)))
-            button.tag = index
-            button.bezelStyle = .rounded
-            button.frame = NSMakeRect(10 + CGFloat(index) * 133, 173, 132, 34)
-            panel.contentView?.addSubview(button)
-        }
+        addText(result, y: 16, height: 127)
+        let tasks = NSSegmentedControl(labels: ["选词", "整句"], trackingMode: .momentary,
+                                       target: self, action: #selector(translate(_:)))
+        tasks.frame = NSMakeRect(14, 152, 236, 42)
+        if #available(macOS 11.0, *) { tasks.controlSize = .large }
+        tasks.segmentStyle = .rounded
+        tasks.setWidth(110, forSegment: 0)
+        tasks.setWidth(110, forSegment: 1)
+        backdrop.addSubview(tasks)
+        let swap = NSButton(title: "换消息", target: self, action: #selector(readMessage))
+        swap.frame = NSMakeRect(288, 305, 112, 34)
+        backdrop.addSubview(swap)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53, let window = self?.panel, window.isKeyWindow {
                 window.close()
@@ -96,11 +117,40 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         text.isVerticallyResizable = true
         text.autoresizingMask = [.width]
         text.textContainer?.widthTracksTextView = true
-        text.textContainerInset = NSMakeSize(9, 10)
+        text.textContainerInset = NSMakeSize(13, 15)
         text.font = .systemFont(ofSize: 15)
+        text.drawsBackground = false
+        text.textColor = .labelColor
+        scroll.drawsBackground = false
         scroll.documentView = text
+        if text === result {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                let glass = NSGlassEffectView(frame: scroll.frame)
+                glass.cornerRadius = 24
+                scroll.frame = glass.bounds
+                scroll.autoresizingMask = [.width, .height]
+                glass.contentView = scroll
+                panel.contentView?.addSubview(glass)
+                return
+            }
+            #endif
+            let frost = NSVisualEffectView(frame: scroll.frame)
+            frost.material = .hudWindow
+            frost.blendingMode = .behindWindow
+            frost.state = .active
+            frost.wantsLayer = true
+            frost.layer?.cornerRadius = 22
+            frost.layer?.masksToBounds = true
+            scroll.frame = frost.bounds
+            frost.addSubview(scroll)
+            panel.contentView?.addSubview(frost)
+            return
+        }
+        scroll.drawsBackground = true
+        scroll.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.76)
         scroll.wantsLayer = true
-        scroll.layer?.cornerRadius = 10
+        scroll.layer?.cornerRadius = 17
         scroll.layer?.masksToBounds = true
         panel.contentView?.addSubview(scroll)
     }
@@ -118,9 +168,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         source.scrollToBeginningOfDocument(nil)
         let first = source.string.prefix { !"。！？\n".contains($0) }.lowercased()
         let hints = [["token","gpt","接口","算法","cppn","函数"], ["毛利","融资","营收","估值"],
-                     ["走查","高保真","排版","原型","送印","印厂","打样"], ["我推","周边","同人","番剧"]]
+                     ["走查","高保真","排版","原型","送印","印厂","打样"], ["我推","周边","同人","番剧","无料"], ["观鸟","加新"]]
         let guess = hints.firstIndex { words in words.contains { first.contains($0) } }
-        domain.selectItem(at: guess ?? min(3, max(0, defaults.integer(forKey: "domain"))))
+        domain.selectItem(at: guess ?? min(hints.count - 1, max(0, defaults.integer(forKey: "domain"))))
         reset()
         let point = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
@@ -144,19 +194,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     func reset() {
         revision += 1
         request?.cancel()
-        let index = max(0, domain.indexOfSelectedItem)
-        let selected = (source.string as NSString).substring(with: source.selectedRange())
-        let hue = CGFloat(selected.utf8.reduce(0) { ($0 + Int($1)) % 360 }) / 360
-        let colors: [NSColor] = [.systemBlue, .systemOrange, .systemPink,
-                                 NSColor(calibratedHue: hue, saturation: 0.65, brightness: 0.85, alpha: 1)]
-        let color = colors[index]
-        panel.backgroundColor = NSColor.windowBackgroundColor.blended(withFraction: 0.12, of: color)
-        source.selectedTextAttributes = [.backgroundColor: color.withAlphaComponent(0.35)]
-        result.enclosingScrollView?.layer?.borderWidth = index == 2 ? 2 : 1
-        result.enclosingScrollView?.layer?.borderColor = color.cgColor
-        result.font = index == 0 ? .systemFont(ofSize: 15, weight: .medium) : .systemFont(ofSize: 16)
-        result.string = source.string.isEmpty ? "请先复制一条文字消息，再点「换消息」。" :
-            "拖选术语查词，或选择 Full sentence 改写所在句。\n未选择时默认改写第一句。"
+        source.selectedTextAttributes = [.backgroundColor: NSColor.labelColor.withAlphaComponent(0.18)]
+        result.font = .systemFont(ofSize: 17, weight: .medium)
+        result.string = source.string.isEmpty ? "复制消息后点「换消息」。" : "选中一个词，或点「整句」。"
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -167,14 +207,14 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         previous = nil
     }
 
-    @objc func act(_ sender: NSButton) {
-        if sender.tag == 2 { readMessage(); return }
+    @objc func translate(_ sender: NSSegmentedControl) {
+        guard sender.selectedSegment >= 0 else { return }
         let text = source.string
         guard !text.isEmpty else { return }
         let raw = source.selectedRange()
         guard let range = Range(raw, in: text) else { return }
         let word = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let single = sender.tag == 0
+        let single = sender.selectedSegment == 0
         if single && word.isEmpty { result.string = "请先拖选一个词。"; return }
         let stops = "。！？!?\n"
         let left = text[..<range.lowerBound].lastIndex { stops.contains($0) }.map { text.index(after: $0) } ?? text.startIndex
