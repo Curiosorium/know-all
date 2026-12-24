@@ -789,7 +789,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         let ticket = generation
         task?.cancel()
         pop("", "")
+        let searchStarted = Date()
         task = session.dataTask(with: request) { data, response, error in
+            let searchStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+            print("[KNOW-ALL] Web search response HTTP=\(searchStatus), elapsed=\(String(format: "%.2f", Date().timeIntervalSince(searchStarted)))s")
             DispatchQueue.main.async {
                 guard self.generation == ticket, self.matchesChat() else { return }
                 self.task = nil
@@ -835,7 +838,11 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         }
         pop("", "")
 
+        print("[KNOW-ALL] Model request: \(api.model), task=\(mode == .term ? "word" : "sentence"), field=\(theme.rawValue), level=\(level.rawValue)")
+        let modelStarted = Date()
         task = session.dataTask(with: call) { bytes, response, error in
+            let modelStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+            print("[KNOW-ALL] Model response HTTP=\(modelStatus), elapsed=\(String(format: "%.2f", Date().timeIntervalSince(modelStarted)))s")
             DispatchQueue.main.async {
                 guard id == self.generation, self.matchesChat() else { return }
                 self.task = nil
