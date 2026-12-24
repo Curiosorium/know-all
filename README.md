@@ -6,7 +6,7 @@
 
 ## 当前版本：Mac 微信模型驱动原型
 
-在项目目录运行 `bash run.sh`。启动后从菜单栏 KNOW-ALL 打开 API 设置，填写 OpenAI API Base URL（默认 `https://api.openai.com/v1`）和自己的 API Key。默认解释模型为 `gpt-4o-mini`，可用 `KNOW_ALL_MODEL` 指定。Key 只保存在当前进程内，不写入仓库或磁盘，退出后需要重新填写。
+在项目目录运行 `bash run.sh`。启动后从菜单栏 KNOW-ALL 打开 API 设置，填写 OpenAI API Base URL（默认 `https://api.openai.com/v1`）和自己的 API Key。默认解释模型为 `gpt-6.2-sol`，可用 `KNOW_ALL_MODEL` 指定。Key 只保存在当前进程内，不写入仓库或磁盘，退出后需要重新填写。
 
 - 在微信选中词或句子，按 ⇧⌘K；应用通过 macOS 辅助功能读取选区，并在微信窗口内显示非激活式浮窗。
 - **词义 / 整句**由模型分别完成。运行时不查询本地词库；请求启用 JSON 输出约束。
