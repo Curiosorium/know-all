@@ -26,8 +26,16 @@ enum Background: String, CaseIterable {
     }
     var guide: String {
         switch self {
-        case .beginner: return "零基础。读者完全没接触过这个领域，把每个关键行话都换成日常表达，避免用另一个术语解释。"
-        case .basic: return "略懂。可以保留常用术语，简明解释容易混淆的意思。事实、立场、条件和语气强弱不得改变。"
+        case .beginner:
+            return """
+            解释深度：零基础。假设读者完全没有该领域背景。
+            先用一句日常中文说清它具体指什么，再解释它为什么会发生或有什么用。优先用生活场景、具体动作或简单类比帮助理解；不要堆专业名词，也不要用另一个术语解释术语。只保留理解原意不可缺少的专有名称，并当场解释。答案应让完全没学过该领域的人读完就能复述大意。
+            """
+        case .basic:
+            return """
+            解释深度：略懂该领域。不要把零基础答案换几个近义词再说一遍。
+            使用准确的领域术语，解释关键机制、工作方式或概念之间的区别；指出容易混淆的边界。可以省略生活化铺垫，但不能省略理解该概念所必需的逻辑。答案应比零基础档更专业、更有信息密度，而不是只增加术语。
+            """
         }
     }
 }
@@ -312,13 +320,18 @@ enum PlainSpeech {
     }()
 
     static func instructions(_ field: Field, _ level: Background, _ mode: TranslationMode) -> String {
-        let task = mode == .term ? "词义模式。解释选中词在这里的含义。" : "整句模式。直接讲明整句话，包括每个备选项。"
+        let task = mode == .term ? "词义模式。解释选中词在当前上下文中的实际指代，不要只给词典释义。" : "整句模式。用原说话人的口吻讲明整句话的真实意思、逻辑关系和言外之意。"
+        let levelContract = level == .beginner
+            ? "本档必须面向零基础读者：用日常表达解释是什么、为什么；必要时用具体类比。避免未经解释的专业术语。"
+            : "本档必须面向有少量领域基础的读者：给出准确术语、关键机制和概念边界。不要重复零基础档的生活类比或只做同义改写。"
         let format = """
         仅返回一个 JSON 对象，结构为 {"domain":"通用","difficult":[],"text":"简短答案","notes":{}}。
-        domain 依据实际语境选理科、商科、设计、二次元或通用。difficult 只列出需要从正文替换掉的行话，保留的准确名称不用列，普通句子可留空。
+        domain 依据实际语境选理科、商科、设计、二次元或通用。先判断说话场景和领域，再结合词语搭配、句法角色及前后文消歧；日常词义不能自动覆盖专业含义。尤其在 HCI、UX、工业设计语境中，区分“用户在学习”（user learning）与“研究/了解用户”（user study、user research）等不同概念；例如“做了用户学习”若上下文在讨论设计研究，应优先判断是否指对用户开展研究，不得解释成用户自己学习知识。
+        difficult 只列出需要从正文替换掉的行话，保留的准确名称不用列，普通句子可留空。
         text 是完整答案。notes 可为正文中确实需要保留的专业名词补充一句释义，键必须是正文中的原词，值为简短中文。不要为了填写 notes 而保留难词。
+        两档必须有实质差异：零基础档解释直观含义和基本原因；略懂档解释术语、机制或概念边界。不得只在句首增加“通常指”等词来制造差异。
         """
-        return [policy, task, field.guide, level.guide, format].joined(separator: "\n")
+        return [policy, task, field.guide, level.guide, levelContract, format].joined(separator: "\n")
     }
 
     static func clean(_ raw: String) -> String {
