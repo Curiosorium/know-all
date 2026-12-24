@@ -192,6 +192,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private var preferred = NSMakeSize(294,144)
     private var available = NSRect.zero
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
+    private let glass = NSVisualEffectView()
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
     private let levelTrack = ReadingSlider(frame: NSMakeRect(111, 8, 152, 28))
     private let sources = NSButton()
@@ -283,9 +284,23 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         quick.hasShadow = true
         quick.contentView = card
         card.wantsLayer = true
-        card.layer?.cornerRadius = 17
+        card.layer?.cornerRadius = 22
         card.layer?.borderWidth = 1
+        card.layer?.borderColor = NSColor.white.withAlphaComponent(0.78).cgColor
+        card.layer?.backgroundColor = NSColor.clear.cgColor
         card.layer?.masksToBounds = true
+
+        // Native macOS vibrancy: blur the actual WeChat content behind the panel.
+        glass.frame = card.bounds
+        glass.autoresizingMask = [.width, .height]
+        glass.material = .popover
+        glass.blendingMode = .behindWindow
+        glass.state = .active
+        glass.isEmphasized = true
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 22
+        glass.layer?.masksToBounds = true
+        card.addSubview(glass, positioned: .below, relativeTo: nil)
         for track in [wordTrack, levelTrack] {
             track.wantsLayer = true
             track.layer?.cornerRadius = 9
@@ -327,6 +342,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         web.title = "联网搜索"
         web.toolTip = "选区发送给搜索接口，核实后再结合上下文解释，可能额外计费"
         web.bezelStyle = .rounded
+        web.bezelColor = NSColor(calibratedWhite: 0.88, alpha: 0.72)
+        web.contentTintColor = NSColor(calibratedWhite: 0.16, alpha: 0.92)
         web.controlSize = .small
         web.target = self
         web.action = #selector(lookupWeb)
@@ -719,48 +736,60 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     private func styleChoices() -> NSColor {
-        let colors: [Int]
-        let visibleTheme = theme
-        switch visibleTheme {
-        case .auto: colors = [0xF4F4FA,0xDEDDF7,0x5942C8,0x222037]
-        case .science: colors = [0xE7F4FF,0x98D6FF,0x184FBF,0x102B51]
-        case .business: colors = [0xFFF3DA,0xFFC614,0xC53C17,0x401E19]
-        case .design: colors = [0xF5FFE9,0x70E8B6,0x056A41,0x102F29]
-        case .anime: colors = [0x17133F,0x41329D,0x24D9FA,0xF6F3FF]
-        }
-        let palette = colors.map { v in
-            NSColor(calibratedRed: CGFloat(v >> 16)/255, green: CGFloat((v >> 8) & 255)/255,
-                    blue: CGFloat(v & 255)/255, alpha: 1)
-        }
-        quick.appearance = NSAppearance(named: visibleTheme == .anime ? .darkAqua : .aqua)
-        card.layer?.backgroundColor = palette[0].cgColor
-        card.layer?.borderColor = palette[2].withAlphaComponent(0.36).cgColor
+        // KNOW-ALL uses one universal grayscale glass material in every domain.
+        // Domain detection changes the label only; it never recolors the popup.
+        let ink = NSColor(calibratedWhite: 0.10, alpha: 0.94)
+        let mutedInk = NSColor(calibratedWhite: 0.28, alpha: 0.82)
+        let softGlass = NSColor.white.withAlphaComponent(0.34)
+        let selectedGlass = NSColor(calibratedWhite: 0.86, alpha: 0.72)
+
+        quick.appearance = NSAppearance(named: .aqua)
+        card.layer?.backgroundColor = NSColor.clear.cgColor
+        card.layer?.borderColor = NSColor.white.withAlphaComponent(0.82).cgColor
+        card.layer?.borderWidth = 1.0
+
         for track in [wordTrack, levelTrack] {
             track.isHidden = controlsHidden
-            track.layer?.backgroundColor = palette[3].withAlphaComponent(0.07).cgColor
+            track.layer?.backgroundColor = softGlass.cgColor
+            track.layer?.borderWidth = 0.7
+            track.layer?.borderColor = NSColor.white.withAlphaComponent(0.46).cgColor
         }
-        levelTrack.ink = palette[3]
-        levelTrack.accent = palette[2]
+
+        levelTrack.ink = mutedInk
+        levelTrack.accent = NSColor(calibratedWhite: 0.30, alpha: 0.92)
         levelTrack.needsDisplay = true
         levelTrack.setAccessibilityValue(level.rawValue)
+
         web.title = online ? "返回普通" : "联网搜索"
         web.toolTip = online ? "查看普通解释" : "联网核实后结合上下文解释，可能额外计费"
-        selector.isHidden = controlsHidden
         web.isHidden = controlsHidden
+        web.isEnabled = provider != nil
+        web.bezelColor = selectedGlass
+        web.contentTintColor = ink
+
+        selector.isHidden = controlsHidden
+        selector.contentTintColor = ink
         syncDomain()
-        preview.textColor = palette[3]
-        preview.selectedTextAttributes = [.backgroundColor: palette[1], .foregroundColor: palette[3]]
+
+        preview.textColor = ink
+        preview.selectedTextAttributes = [
+            .backgroundColor: NSColor(calibratedWhite: 0.80, alpha: 0.78),
+            .foregroundColor: ink
+        ]
         for b in choices {
             let on = b.tag == (mode == .term ? 10 : 11)
             b.isHidden = controlsHidden
             b.setAccessibilityValue(on ? "已选" : "未选")
-            b.layer?.backgroundColor = (on ? palette[1] : NSColor.clear).cgColor
-            let ink = palette[3]
+            b.layer?.backgroundColor = (on ? selectedGlass : NSColor.clear).cgColor
+            b.layer?.borderWidth = on ? 0.7 : 0
+            b.layer?.borderColor = NSColor.white.withAlphaComponent(0.60).cgColor
             b.attributedTitle = NSAttributedString(string: b.title, attributes: [
-                .foregroundColor: ink.withAlphaComponent(on ? 1 : 0.78),
-                .font: NSFont.systemFont(ofSize: 12, weight: on ? .bold : .regular)])
+                .foregroundColor: on ? ink : mutedInk,
+                .font: NSFont.systemFont(ofSize: 12, weight: on ? .semibold : .medium)
+            ])
         }
-        return palette[3]
+        close.contentTintColor = mutedInk
+        return ink
     }
 
     @objc private func showSources() {
