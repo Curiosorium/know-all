@@ -213,7 +213,8 @@ struct Provider {
             ? [["role":"user", "content":system + "\n" + input]]
             : [["role":"system","content":system], ["role":"user","content":input]]
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model":model, "messages":messages
+            "model":model, "messages":messages,
+            "response_format":["type":"json_object"]
         ] as [String:Any])
         return req
     }
@@ -287,7 +288,7 @@ struct WebAnswer {
 extension Provider {
     func webRequest(_ selection: String, field: Field, level: Background, mode: TranslationMode) throws -> URLRequest {
         guard let text = Self.readable(selection), text.count <= 4000 else { throw URLError(.badURL) }
-        let base = endpoint.deletingLastPathComponent().deletingLastPathComponent()
+        let base = endpoint.deletingLastPathComponent()
         var req = URLRequest(url: base.appendingPathComponent("responses"), timeoutInterval: 45)
         req.httpMethod = "POST"
         req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
