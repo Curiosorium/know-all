@@ -174,7 +174,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         while true {
             let action = box.runModal()
             if action == .alertFirstButtonReturn {
-                guard let next = Provider(address.stringValue, secret.stringValue, ProcessInfo.processInfo.environment["KNOW_ALL_MODEL"] ?? "gpt-4o-mini") else {
+                guard let next = Provider(address.stringValue, secret.stringValue, ProcessInfo.processInfo.environment["KNOW_ALL_MODEL"] ?? "gpt-6.2-sol") else {
                     box.informativeText = "请填写 HTTPS 地址、密钥。仅本机可用 HTTP。"
                     continue
                 }
