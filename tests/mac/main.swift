@@ -7,6 +7,8 @@ let local = Provider("http://127.0.0.1:9999/v1/chat/completions","demo","sample"
 precondition(local.endpoint.path == "/v1/chat/completions")
 let req = try api.request("test")
 precondition(req.value(forHTTPHeaderField: "Authorization") == "Bearer demo")
+let requestBody = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String:Any]
+precondition((requestBody["response_format"] as? [String:String])?["type"] == "json_object")
 let response = Data(#"{"choices":[{"message":{"content":"ok"}}]}"#.utf8)
 precondition(Provider.display(response, status: 200) == "ok")
 precondition(Provider.display(nil, status: 401).contains("鉴权"))
