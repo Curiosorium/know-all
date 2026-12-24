@@ -4,10 +4,31 @@
 
 在 Mac 微信选中词或句子，按 ⇧⌘K。用日常中文读懂对方想表达什么。
 
-## V3.2
+## 当前版本：Mac 微信模型驱动原型
 
-在项目目录运行 `bash run.sh`，填写兼容 Chat Completions 的 API 地址和 Key。[微信试点指南](docs/macOS.md) 介绍权限、隐私、费用和测试方法。
+在项目目录运行 `bash run.sh`。启动后从菜单栏 KNOW-ALL 打开 API 设置，填写 OpenAI API Base URL（默认 `https://api.openai.com/v1`）和自己的 API Key。默认解释模型为 `gpt-4o-mini`，可用 `KNOW_ALL_MODEL` 指定。Key 只保存在当前进程内，不写入仓库或磁盘，退出后需要重新填写。
 
-- [解释规则](macos/Skill.md) 和[请求逻辑](macos/Client.swift) 让模型结合选区和可读的邻句回答。运行时不查询本地词库。
-- [弹窗](macos/main.swift) 保留自动领域、手动切换、知识背景、点按词义与联网核实。
-- [早期调研](docs/KNOW-ALL-Skill-Research.md) 与 [V2 词库资料](docs/Glossary-Sources.md) 供项目复盘。
+- 在微信选中词或句子，按 ⇧⌘K；应用通过 macOS 辅助功能读取选区，并在微信窗口内显示非激活式浮窗。
+- **词义 / 整句**由模型分别完成。运行时不查询本地词库；请求启用 JSON 输出约束。
+- 点击「联网搜索」时，应用调用 OpenAI Responses API 的 `web_search` 工具，核实选区中的公共术语；再把搜索证据交给解释模型生成最终白话结果。搜索模型默认 `gpt-4.1-mini`，可用 `KNOW_ALL_SEARCH_MODEL` 指定。联网搜索会产生额外 API 费用。
+- 请求日志只记录模型名、HTTP 状态和耗时，不记录聊天原文或 API Key。
+
+[Mac 微信安装与使用指南](docs/macOS.md) · [开发计划与验收清单](DEVELOPMENT.md)
+
+## 测试
+
+在 Mac 上运行：
+
+```bash
+mkdir -p build
+xcrun swiftc -swift-version 5 tests/mac/main.swift macos/Client.swift -o build/check
+./build/check
+```
+
+GitHub Actions 会在 macOS runner 上编译客户端并运行同一组检查。真实微信选区、辅助功能权限、API Key、联网搜索仍需在用户自己的 Mac 上实测。
+
+## 资料归档
+
+- [解释规则](macos/Skill.md)
+- [早期调研与提示词演进](docs/KNOW-ALL-Skill-Research.md)
+- [V2 词库来源记录（归档，不参与运行）](docs/Glossary-Sources.md)
