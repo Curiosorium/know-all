@@ -56,7 +56,7 @@ enum Field: String, CaseIterable {
     case auto = "自动", science = "理科", business = "商科", design = "设计", anime = "二次元"
     var guide: String {
         switch self {
-        case .auto: return "优先依据上下文辨义，无法确定时不要强行归类。"
+        case .auto: return "先从上下文识别领域再辨义；特别识别 HCI、UX、工业设计、用户研究等设计语境。结合动词搭配和句子逻辑区分相近概念，无法确定时不要强行归类。"
         case .science: return "参考数学、自然科学和计算机语境，保留关键关系。"
         case .business: return "参考金融、经营和会计语境，区分收入、成本、利润等概念。"
         case .design: return "参考视觉、印刷、产品与交互设计语境，说明相应操作或变化。"
