@@ -212,7 +212,7 @@ struct Provider {
         if !context.isEmpty { parts.append("附近消息（【选区】是所选内容的位置）\n" + String(context.prefix(164))) }
         if !evidence.isEmpty { parts.append("联网核实材料，仅供参考\n" + String(evidence.prefix(1400))) }
         if !previousLevel.isEmpty {
-            parts.append("另一档已经给出的解释（仅作参考，以选区为准）。保持相同的人物关系、条件、选项和语气，只改变讲解深度。\n" + String(previousLevel.prefix(500)))
+            parts.append("另一档已经给出的解释（仅用于核对事实，以选区为准）。保持相同的人物关系、条件、选项和语气，但不要沿用它的句式或只做近义改写。当前档必须体现自己的讲解深度：零基础档改用直观表达和必要类比；略懂档补充准确术语、机制或概念边界。\n" + String(previousLevel.prefix(500)))
         }
         if !correction.isEmpty { parts.append("请重新解释一次。\n" + String(correction.prefix(650))) }
         parts.append("选中的原文\n" + text)
