@@ -40,3 +40,13 @@ class OfflineTests(unittest.TestCase):
                 for focus in (term, None):
                     response = self.query(focus, sentence + "。", level)
                     self.assertFalse(response.json()["needs_context"])
+
+    def test_conversations(self):
+        for domain, message, word, meaning in [
+            ("观鸟", "今天在湖边加新了！", "加新", "鸟"),
+            ("二次元", "这本小志是无料，喜欢就拿吧。", "无料", "免费"),
+            ("设计", "外婆，我的画册明天去打样。", "打样", "印"),
+        ]:
+            for focus in (word, None):
+                self.assertIn(meaning, self.query(focus, message, domain=domain).json()["text"])
+        self.assertTrue(self.query("加新", "今天加新菜单。", domain="商科").json()["needs_context"])
