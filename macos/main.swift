@@ -219,7 +219,12 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private var level: Background = .beginner
     private var choices = [NSButton]()
     private var answers = SelectionAnswers()
-    private var online = false
+    private var online = true
+    private var verifiedEvidence: WebAnswer?
+    private var verifiedEvidenceKey: String?
+    private var verificationKey: String {
+        pending + "\u{1f}" + field.rawValue + "\u{1f}" + (mode == .term ? "term" : "sentence")
+    }
     private var answerKey: AnswerKey {
         AnswerKey(field: field, mode: mode, level: level, online: online)
     }
@@ -418,6 +423,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         pending = ""
         answers = SelectionAnswers()
         online = false
+        verifiedEvidence = nil
+        verifiedEvidenceKey = nil
         levelTrack.cancelDrag()
         reading = nil
         definitions.removeAll()
@@ -667,6 +674,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private func accept(_ text: String) {
         guard matchesChat() else { return }
         plainRetry = false
+        online = true
+        verifiedEvidence = nil
+        verifiedEvidenceKey = nil
         pending = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pending.isEmpty, pending.unicodeScalars.count <= 4000 else {
             pending = ""
@@ -760,8 +770,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         levelTrack.needsDisplay = true
         levelTrack.setAccessibilityValue(level.rawValue)
 
-        web.title = online ? "返回普通" : "联网搜索"
-        web.toolTip = online ? "查看普通解释" : "联网核实后结合上下文解释，可能额外计费"
+        web.title = online ? "重新核实" : "自动核实"
+        web.toolTip = "每次解释都会先联网核实；点击可重新检索并生成答案"
         web.isHidden = controlsHidden
         web.isEnabled = provider != nil
         web.bezelColor = selectedGlass
@@ -807,13 +817,24 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     @objc private func lookupWeb() {
-        online.toggle()
+        online = true
+        verifiedEvidence = nil
+        verifiedEvidenceKey = nil
+        answers = SelectionAnswers()
         refreshChoice()
     }
 
     private func search() {
-        guard matchesChat(), let api = provider, !pending.isEmpty,
-              let request = try? api.webRequest(pending, field: theme, level: level, mode: mode) else { return }
+        guard matchesChat(), let api = provider, !pending.isEmpty else { return }
+        let key = verificationKey
+        if let cached = verifiedEvidence, verifiedEvidenceKey == key {
+            explain(evidence: cached)
+            return
+        }
+        guard let request = try? api.webRequest(pending, field: theme, level: level, mode: mode) else {
+            pop("", "无法建立核实请求，请检查 API 设置。", button: "重试")
+            return
+        }
         generation += 1
         let ticket = generation
         task?.cancel()
@@ -827,6 +848,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                 self.task = nil
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if error == nil, (200..<300).contains(code), let bytes = data, let answer = WebAnswer.parse(bytes) {
+                    self.verifiedEvidence = answer
+                    self.verifiedEvidenceKey = key
                     self.explain(evidence: answer)
                     return
                 }
@@ -849,7 +872,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
             return
         }
         if let saved = answers[answerKey] { show(saved); return }
-        if online { search() } else { explain(evidence: nil) }
+        search()
     }
 
     private func explain(evidence: WebAnswer?, correction: String = "") {
@@ -860,7 +883,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         let key = answerKey
         guard let call = try? api.request(pending, mode: mode, plain: plainRetry, field: field,
                 level: level, context: context, correction: correction,
-                evidence: evidence?.text ?? "",
+                evidence: evidence.map { $0.links.isEmpty ? "【未找到可引用来源】\n" + $0.text : $0.text } ?? "",
                 previousLevel: answers[key.otherLevel]?.explanation.text ?? "") else {
             pop("", "未读到有效文字，请重新选句。")
             return
