@@ -1,7 +1,7 @@
 name: Mac demo check
 on:
   push:
-    branches: [main, demo/mac-popup]
+    branches: [main, demo/mac-popup, app]
   workflow_dispatch:
 permissions:
   contents: read

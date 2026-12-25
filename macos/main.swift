@@ -8,7 +8,10 @@ final class ReadingSlider: NSView {
     private var committed = ReadingPosition()
     var ink = NSColor.labelColor
     var accent = NSColor.controlAccentColor
-    private var drag: CGFloat?
+    var onPosition: ((CGFloat) -> Void)?
+    private var drag: CGFloat? {
+        didSet { onPosition?(drag ?? CGFloat(committed.fraction)) }
+    }
     private var grabOffset: CGFloat = 0
     private var halfRail: CGFloat { max(1, bounds.midX - 47) }
 
@@ -189,7 +192,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private let quick = NSPanel(contentRect: NSMakeRect(0, 0, 294, 144),
         styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
     private let grip = ResizeGrip(frame: NSMakeRect(265,5,26,26))
-    private var preferred = NSMakeSize(294,144)
+    private var preferred = NSMakeSize(378,222)
+    private var sampling = false
     private var available = NSRect.zero
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
     private let glass = NSVisualEffectView()
@@ -253,6 +257,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     private func matchesChat() -> Bool {
+        if sampling { return true }
         guard let (number, frame) = frontWindow() else { return false }
         return number == windowNumber && frame == chatBounds
     }
@@ -300,7 +305,35 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         glass.wantsLayer = true
         glass.layer?.cornerRadius = 22
         glass.layer?.masksToBounds = true
-        card.addSubview(glass, positioned: .below, relativeTo: nil)
+        var surface: NSView = glass
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            let lens = NSGlassEffectView(frame: card.bounds)
+            lens.cornerRadius = 22
+            lens.autoresizingMask = [.width, .height]
+            surface = lens
+        }
+        #endif
+        card.addSubview(surface, positioned: .below, relativeTo: nil)
+        let veil = NSView(frame: card.bounds)
+        veil.autoresizingMask = [.width, .height]
+        veil.wantsLayer = true
+        let sheen = CAGradientLayer()
+        sheen.frame = veil.bounds
+        sheen.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        sheen.colors = [0.62, 0.12, 0.04, 0.31].map {
+            NSColor.white.withAlphaComponent(CGFloat($0)).cgColor
+        }
+        sheen.locations = [0, 0.07, 0.88, 1]
+        veil.layer?.addSublayer(sheen)
+        card.addSubview(veil)
+        levelTrack.onPosition = { [weak veil] t in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            veil?.layer?.backgroundColor = NSColor(calibratedWhite: 0.99 - t*0.32, alpha: 0.14 + t*0.30).cgColor
+            CATransaction.commit()
+        }
+        levelTrack.onPosition?(0)
         for track in [wordTrack, levelTrack] {
             track.wantsLayer = true
             track.layer?.cornerRadius = 9
@@ -412,6 +445,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     @objc private func closeResult() {
+        sampling = false
         generation += 1
         task?.cancel()
         task = nil
@@ -455,7 +489,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         close.frame.origin = NSPoint(x:w-38, y:h-35)
         sources.frame = NSMakeRect(w-190,h-34,62,30)
         web.frame.origin = NSPoint(x:w-125, y:h-34)
-        levelTrack.frame.size.width = w - 142
+        levelTrack.frame.origin.x = 12
+        levelTrack.frame.size.width = w - 44
         levelTrack.needsDisplay = true
         translate.frame.origin = NSPoint(x:w-76, y:56+floor(dy/2))
         spinner.frame.origin = NSPoint(x:floor(w/2)-9, y:floor(h/2)-9)
@@ -706,6 +741,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
 
     private func refreshChoice() {
+        if sampling { sampleText(); return }
         plainRetry = false
         generation += 1
         let ticket = generation
@@ -749,25 +785,25 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         card.layer?.borderWidth = 1.0
 
         for track in [wordTrack, levelTrack] {
-            track.isHidden = controlsHidden
+            track.isHidden = controlsHidden || track === wordTrack
             track.layer?.backgroundColor = softGlass.cgColor
             track.layer?.borderWidth = 0.7
             track.layer?.borderColor = NSColor.white.withAlphaComponent(0.46).cgColor
         }
 
         levelTrack.ink = mutedInk
-        levelTrack.accent = NSColor(calibratedWhite: 0.30, alpha: 0.92)
+        levelTrack.accent = NSColor(calibratedWhite: 0.63, alpha: 0.96)
         levelTrack.needsDisplay = true
         levelTrack.setAccessibilityValue(level.rawValue)
 
         web.title = online ? "返回普通" : "联网搜索"
         web.toolTip = online ? "查看普通解释" : "联网核实后结合上下文解释，可能额外计费"
-        web.isHidden = controlsHidden
-        web.isEnabled = provider != nil
+        web.isHidden = controlsHidden || sampling
+        web.isEnabled = !sampling && provider != nil
         web.bezelColor = selectedGlass
         web.contentTintColor = ink
 
-        selector.isHidden = controlsHidden
+        selector.isHidden = controlsHidden || sampling
         selector.contentTintColor = ink
         syncDomain()
 
@@ -778,7 +814,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         ]
         for b in choices {
             let on = b.tag == (mode == .term ? 10 : 11)
-            b.isHidden = controlsHidden
+            b.isHidden = true
             b.setAccessibilityValue(on ? "已选" : "未选")
             b.layer?.backgroundColor = (on ? selectedGlass : NSColor.clear).cgColor
             b.layer?.borderWidth = on ? 0.7 : 0
@@ -903,10 +939,29 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         task?.resume()
     }
     var handler: EventHandlerRef?
+    private func sampleText() {
+        let short = "两块布在店里颜色一样，到日光下却不一样。换了光源，色差就显出来了。"
+        let long = "两种材料的光谱反射率不同，在一种光源下产生相同的三刺激值，换光源后便不再匹配。"
+        pop("", "同色异谱  ·  " + (level == .beginner ? short : long))
+    }
+
+    @objc private func sampleGlass() {
+        closeResult()
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) else { return }
+        sampling = true
+        chatBounds = screen.visibleFrame
+        anchor = NSPoint(x: chatBounds.midX - preferred.width/2, y: chatBounds.midY + preferred.height/2)
+        pending = "同色异谱"
+        sampleText()
+        web.isHidden = true
+        selector.isHidden = true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         prepareQuick()
         item.button?.title = "know-all"
         let menu = NSMenu()
+        menu.addItem(withTitle: "预览玻璃弹窗", action: #selector(sampleGlass), keyEquivalent: "").target = self
         menu.addItem(withTitle: "API 设置…", action: #selector(settings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
@@ -935,7 +990,10 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
                NSApp.sendAction(NSSelectorFromString(action), to: nil, from: nil) { return nil }
             return event
         }
-        DispatchQueue.main.async { self.settings() }
+        DispatchQueue.main.async {
+            if CommandLine.arguments.contains("--glass") { self.sampleGlass() }
+            else { self.settings() }
+        }
     }
 }
 
