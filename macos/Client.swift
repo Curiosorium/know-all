@@ -296,7 +296,7 @@ struct WebAnswer {
 extension Provider {
     func webRequest(_ selection: String, field: Field, level: Background, mode: TranslationMode) throws -> URLRequest {
         guard let text = Self.readable(selection), text.count <= 4000 else { throw URLError(.badURL) }
-        let base = endpoint.deletingLastPathComponent()
+        let base = endpoint.deletingLastPathComponent().deletingLastPathComponent()
         var req = URLRequest(url: base.appendingPathComponent("responses"), timeoutInterval: 45)
         req.httpMethod = "POST"
         req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
