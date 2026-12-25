@@ -1,0 +1,39 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f4f4f5;color:#111214;font:16px Inter,-apple-system,"PingFang SC",sans-serif}
+main{position:fixed;top:calc(50% - 19px);left:50%;width:390px;height:844px;transform:translate(-50%,-50%) scale(var(--scale,1));background:white;border-radius:49px;overflow:hidden;box-shadow:0 0 0 1px #c4c6c9,0 20px 65px #20273512}
+aside{position:fixed;bottom:8px;width:100%;text-align:center;color:#61636a;font-size:13px}
+.art{position:absolute;inset:0;width:100%;pointer-events:none}
+button,input,textarea{font:inherit;color:inherit;background:none;border:none;padding:0}
+button{cursor:pointer}button:active{opacity:.6}
+button:focus-visible{outline:2px solid #8e959b}
+input,textarea{outline:none;width:100%;resize:none}
+h1,.skip,.cta,.foot,nav,.form,.glass,.pane,#toast{position:absolute}
+h1{left:24px;top:126px;font-size:34px;margin:0;font-weight:450}
+.skip{right:24px;top:64px;padding:5px;font-size:14px}
+.cta{left:24px;top:711px;width:342px;height:60px;border-radius:32px;background:linear-gradient(#999a9c,#555659 6%,#363739 55%,#46474a 94%,#898a8c);color:white;font-weight:600;box-shadow:0 8px 20px #2223,inset 0 1px 2px white}
+.foot{width:100%;top:735px;font-size:15px}
+.form{top:260px;left:42px;width:306px}
+label{display:block;color:#626266;font-size:13px;position:relative;height:102px}
+label input{height:62px;border-bottom:1px solid #ccc;color:#111;font-size:17px;padding-right:4px}
+label input:focus{border-color:black}
+label button{position:absolute;right:0;top:38px;font-size:14px}
+label input:has(+button){padding-right:48px}
+.glass,nav,.pane{background:linear-gradient(135deg,#fff9,#e1e6ec55 49%,#fff9),#f9fafb55;border:1px solid #fff;border-radius:34px;box-shadow:0 9px 25px #18212c1a,0 1px 6px #34404e13,inset 0 1px 3px #fff,inset 0 -2px 4px #a0a9b329;-webkit-backdrop-filter:blur(17px) saturate(1.35);backdrop-filter:blur(17px) saturate(1.35)}
+nav{display:flex;left:33px;top:728px;width:324px;height:72px;padding:5px;border-radius:40px}
+nav button{flex:1;border-radius:32px;font-size:13px;color:#616265}
+nav svg{display:block;width:22px;margin:0 auto 2px}
+.active{background:#dce1e7;color:black;font-weight:600}
+.pane{top:207px;left:18px;width:354px;height:467px;padding:25px 24px}
+textarea{display:block;margin:32px 0 23px;height:121px;border-bottom:1px solid #c7c7cc;font-size:26px}
+#answer{white-space:pre-wrap;overflow:auto;max-height:171px;line-height:1.65;font-size:20px}
+#menu{top:56px;left:10px;width:187px;padding:0 18px;border-radius:26px;background:#ffffffdc}
+#menu button{display:block;height:44px;width:100%;text-align:left;border-bottom:1px solid #ddd}
+#menu button:last-child{border:0}
+#filter{top:210px;left:18px;width:354px;padding:18px 25px}
+#rows{position:absolute;top:302px;left:40px;width:310px;height:390px;overflow:auto}
+#rows button{width:100%;height:94px;display:block;text-align:left;border-bottom:1px solid #ddd;font-size:20px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+small,time{color:#666;font-size:14px}small{display:block;margin-top:8px}time{float:right}
+#toast:not(:empty){bottom:128px;left:32px;right:32px;padding:13px;border-radius:18px;background:#292929;color:white;text-align:center;font-size:14px}
+#lens{top:402px;left:14px;width:362px;padding:19px;height:264px;background:linear-gradient(#fffc,transparent 15%,transparent 86%,#fff9),rgba(248,248,248,.6)}
+#lens input{width:180px;accent-color:#999;vertical-align:middle}
+#lens p{height:82px;line-height:1.6}

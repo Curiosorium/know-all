@@ -16,3 +16,12 @@ jobs:
           xcrun swiftc -swift-version 5 macos/main.swift macos/Client.swift -o build/KnowAll
           xcrun swiftc -swift-version 5 tests/mac/main.swift macos/Client.swift -o build/check
           build/check
+  safari-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps webkit
+          node tests/preview.cjs

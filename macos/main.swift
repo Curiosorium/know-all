@@ -287,6 +287,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         quick.isOpaque = false
         quick.backgroundColor = .clear
         quick.hasShadow = true
+        quick.isMovableByWindowBackground = true
         quick.contentView = card
         card.wantsLayer = true
         card.layer?.cornerRadius = 22
@@ -940,6 +941,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     }
     var handler: EventHandlerRef?
     private func sampleText() {
+        mode = .term
         let short = "两块布在店里颜色一样，到日光下却不一样。换了光源，色差就显出来了。"
         let long = "两种材料的光谱反射率不同，在一种光源下产生相同的三刺激值，换光源后便不再匹配。"
         pop("", "同色异谱  ·  " + (level == .beginner ? short : long))
