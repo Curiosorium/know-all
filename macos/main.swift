@@ -156,20 +156,22 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         let box = NSAlert()
         box.messageText = "KNOW-ALL · API 设置"
         box.informativeText = "兼容 Chat Completions。仅填写可信服务的地址。密钥仅本次有效。⇧⌘K 会发送选区及可读取的前后文（各最多80字）。复制回退可能发送整条消息。"
-        let form = NSView(frame: NSMakeRect(0, 0, 404, 78))
+        let form = NSView(frame: NSMakeRect(0, 0, 404, 118))
         let address = NSTextField(string: provider?.endpoint.absoluteString ?? "https://api.openai.com/v1")
         let secret = NSSecureTextField(frame: .zero)
         secret.placeholderString = "API Key"
-        let fields: [NSTextField] = [address, secret]
+        let model = NSTextField(string: provider?.model ?? ProcessInfo.processInfo.environment["KNOW_ALL_MODEL"] ?? "gpt-6.2-sol")
+        let fields: [NSTextField] = [address, secret, model]
         for (i, field) in fields.enumerated() {
-            let y = CGFloat(44 - 40*i)
-            let label = NSTextField(labelWithString: ["API URL","Key"][i])
+            let y = CGFloat(84 - 40*i)
+            let label = NSTextField(labelWithString: ["API URL","Key","Model"][i])
             label.frame = NSMakeRect(0,y,76,22)
             field.frame = NSMakeRect(80,y,308,26)
             form.addSubview(label)
             form.addSubview(field)
         }
         address.nextKeyView = secret
+        secret.nextKeyView = model
         box.accessoryView = form
         box.window.initialFirstResponder = secret
         box.addButton(withTitle: "启用 API")
@@ -177,8 +179,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         while true {
             let action = box.runModal()
             if action == .alertFirstButtonReturn {
-                guard let next = Provider(address.stringValue, secret.stringValue, ProcessInfo.processInfo.environment["KNOW_ALL_MODEL"] ?? "gpt-6.2-sol") else {
-                    box.informativeText = "请填写 HTTPS 地址、密钥。仅本机可用 HTTP。"
+                guard let next = Provider(address.stringValue, secret.stringValue, model.stringValue) else {
+                    box.informativeText = "请填写 HTTPS 地址、模型名和密钥。仅本机可用 HTTP。"
                     continue
                 }
                 provider = next
@@ -196,6 +198,7 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private var sampling = false
     private var available = NSRect.zero
     private let card = NSView(frame: NSMakeRect(0, 0, 294, 144))
+    private let mark = NSImageView()
     private let glass = NSVisualEffectView()
     private let wordTrack = NSView(frame: NSMakeRect(9, 8, 97, 28))
     private let levelTrack = ReadingSlider(frame: NSMakeRect(111, 8, 152, 28))
@@ -371,6 +374,9 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
         selector.target = self
         selector.action = #selector(selectField(_:))
         selector.setAccessibilityLabel("领域")
+        mark.image = NSImage(contentsOfFile: "app/mark.svg")
+        mark.imageScaling = .scaleProportionallyUpOrDown
+        card.addSubview(mark)
         card.addSubview(selector)
         web.frame = NSMakeRect(169, 110, 84, 30)
         web.title = "联网搜索"
@@ -486,7 +492,8 @@ final class Note: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewD
     private func layoutPopup() {
         let w = quick.frame.width, h = quick.frame.height
         let dy = h-144
-        selector.frame.origin.y = h-35
+        mark.frame = NSMakeRect(14,h-31,24,24)
+        selector.frame = NSMakeRect(43,h-35,min(158,w-(sourceURLs.isEmpty ? 171 : 236)),32)
         close.frame.origin = NSPoint(x:w-38, y:h-35)
         sources.frame = NSMakeRect(w-190,h-34,62,30)
         web.frame.origin = NSPoint(x:w-125, y:h-34)
