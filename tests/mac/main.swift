@@ -63,9 +63,11 @@ precondition(webReq.url?.absoluteString == "https://example.org/v1/responses")
 let webBody = try JSONSerialization.jsonObject(with: webReq.httpBody!) as! [String:Any]
 precondition(webBody["input"] as? String == "陷印")
 precondition(webBody["tool_choice"] as? String == "required")
+precondition((webBody["tools"] as? [[String:Any]])?.first?["type"] as? String == "web_search")
+precondition((webBody["instructions"] as? String)?.contains("必须实际调用 web_search") == true)
 let fixture = #"{"status":"completed","output":[{"type":"web_search_call","status":"completed"},{"type":"message","content":[{"type":"output_text","text":"让两种颜色叠一点","annotations":[{"type":"url_citation","url":"https://example.org/print"}]}]}]}"#
 precondition(WebAnswer.parse(Data(fixture.utf8))?.links.count == 1)
-precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"https:", with:"file:").utf8)) == nil)
+precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"https:", with:"file:").utf8))?.links.isEmpty == true)
 precondition(WebAnswer.parse(Data(fixture.replacingOccurrences(of:"web_search_call", with:"unknown").utf8)) == nil)
 precondition(PlainSpeech.clean("我看了文章。[武汉大学](https://example.org/paper)") == "我看了文章。")
 precondition(PlainSpeech.clean("我看了文章。 https://example.org/paper") == "我看了文章。")
